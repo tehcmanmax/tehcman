@@ -176,7 +176,7 @@ export const seedItems: Item[] = [
   { kind: 'language', data: { name: 'Ukrainian', name_de: 'Ukrainisch', level: 5, note: 'native', note_de: 'Muttersprache' } },
   { kind: 'language', data: { name: 'Russian', name_de: 'Russisch', level: 5, note: 'native', note_de: 'Muttersprache' } },
   { kind: 'language', data: { name: 'English', name_de: 'Englisch', level: 5, note: 'fluent', note_de: 'fließend' } },
-  { kind: 'language', data: { name: 'Polish', name_de: 'Polnisch', level: 4, note: 'advanced', note_de: 'fortgeschritten' } },
+  { kind: 'language', data: { name: 'Polish', name_de: 'Polnisch', level: 5, note: 'native', note_de: 'Muttersprache' } },
   { kind: 'language', data: { name: 'German', name_de: 'Deutsch', level: 4, note: 'good', note_de: 'gute Kenntnisse' } },
   { kind: 'language', data: { name: 'Italian', name_de: 'Italienisch', level: 3, note: 'conversational', note_de: 'gesprächssicher' } },
   { kind: 'language', data: { name: 'French', name_de: 'Französisch', level: 1, note: 'beginner', note_de: 'Anfänger' } },
