@@ -1,0 +1,23 @@
+node_modules/
+.DS_Store
+*.log
+
+# Cloudflare Wrangler
+.wrangler/
+api/.dev.vars
+.dev.vars
+
+# Angular
+web/.angular/
+web/dist/
+
+# Quarkus / Maven
+quarkus/target/
+quarkus/.mvn/timing.properties
+*.jar
+
+# Infra / Terraform
+infra/.terraform/
+infra/*.tfstate
+infra/*.tfstate.*
+infra/*.tfvars

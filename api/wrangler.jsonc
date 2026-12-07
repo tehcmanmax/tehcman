@@ -1,0 +1,24 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  // REST API + realtime lobby for tehcman.pages.dev. The Pages project proxies /api/* here
+  // through a service binding, so the browser only ever talks to one origin.
+  "name": "tehcman-api",
+  "main": "src/index.ts",
+  "compatibility_date": "2026-11-01",
+  "compatibility_flags": ["nodejs_compat"],
+  // Cloudflare D1 (SQLite), free tier. The Worker applies its own schema on first request.
+  "d1_databases": [
+    { "binding": "DB", "database_name": "tehcman", "database_id": "58188de0-b450-49c7-acd5-4d844e491d13" }
+  ],
+  // One Durable Object instance ("lobby") holds every live visitor: cursors + chat.
+  "durable_objects": {
+    "bindings": [{ "name": "LOBBY", "class_name": "Lobby" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Lobby"] }],
+  "triggers": { "crons": ["23 4 * * *"] },
+  "vars": {
+    "ALLOWED_ORIGINS": "https://tehcman.pages.dev,http://localhost:4200,http://localhost:8790,http://localhost:8788"
+  },
+  // Secrets (wrangler secret put): ADMIN_EMAILS, ADMIN_SETUP_CODE
+  "observability": { "enabled": true }
+}

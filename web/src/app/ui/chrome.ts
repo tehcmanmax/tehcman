@@ -1,0 +1,188 @@
+import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { RouterLink, RouterLinkActive } from '@angular/router';
+import { I18n, TPipe } from '../core/i18n';
+import { Music } from '../core/music';
+import { Prefs, Session, Shell, Site, Theme, Toast } from '../core/stores';
+import { Icon } from './icon';
+import { Logo } from './logo';
+
+/** Row of toggles: theme (ripple), language, music, live room, terminal. */
+@Component({
+  selector: 'app-controls',
+  imports: [TPipe, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <div class="flex flex-wrap items-center gap-1">
+      <button class="icon-btn" (click)="theme.toggle($event)" [attr.aria-label]="'ctl.theme' | t" [title]="'ctl.theme' | t">
+        <app-icon [name]="theme.dark() ? 'sun' : 'moon'" />
+      </button>
+      <button class="icon-btn !w-auto px-2 font-mono text-xs font-bold" (click)="i18n.toggle()" [attr.aria-label]="'ctl.lang' | t" [title]="'ctl.lang' | t">
+        {{ i18n.lang() === 'de' ? 'EN' : 'DE' }}
+      </button>
+      <button class="icon-btn" (click)="toggleMusic()" [attr.aria-pressed]="music.playing()" [attr.aria-label]="'ctl.music' | t" [title]="'ctl.music' | t">
+        <app-icon name="music" />
+        @if (music.playing()) {
+          <span class="sr-only">on</span>
+        }
+      </button>
+      <button class="icon-btn" (click)="toggleLive()" [attr.aria-pressed]="prefs.live.get()" [attr.aria-label]="'ctl.live' | t" [title]="'ctl.live' | t">
+        <app-icon name="live" />
+      </button>
+      <button class="icon-btn hidden sm:inline-grid" (click)="prefs.cursor.set(!prefs.cursor.get())" [attr.aria-pressed]="prefs.cursor.get()" [attr.aria-label]="'ctl.cursor' | t" [title]="'ctl.cursor' | t">
+        <app-icon name="pointer" />
+      </button>
+      <button class="icon-btn" (click)="shell.intro.set(true)" [attr.aria-label]="'ctl.terminal' | t" [title]="('ctl.terminal' | t) + ' ( \` )'">
+        <app-icon name="terminal" />
+      </button>
+    </div>
+  `,
+})
+export class Controls {
+  theme = inject(Theme);
+  i18n = inject(I18n);
+  music = inject(Music);
+  prefs = inject(Prefs);
+  private toast = inject(Toast);
+  shell = inject(Shell);
+
+  async toggleMusic() {
+    await this.music.toggle();
+    this.prefs.music.set(this.music.playing());
+    this.toast.info(this.music.playing() ? 'music.on' : 'music.off', undefined, 2500);
+  }
+  toggleLive() {
+    const on = !this.prefs.live.get();
+    this.prefs.live.set(on);
+    if (!on) this.toast.info('live.off', undefined, 2500);
+  }
+}
+
+/** Social links. */
+@Component({
+  selector: 'app-socials',
+  imports: [Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <ul class="flex items-center gap-4" aria-label="Social media">
+      <li>
+        <a class="block text-ink-mute transition hover:text-accent" [href]="'https://github.com/' + (site.s()['github_user'] || 'tehcmanmax')" target="_blank" rel="noopener" aria-label="GitHub">
+          <app-icon name="github" [size]="22" />
+        </a>
+      </li>
+      @if (site.s()['linkedin_url']; as li) {
+        <li>
+          <a class="block text-ink-mute transition hover:text-accent" [href]="li" target="_blank" rel="noopener" aria-label="LinkedIn">
+            <app-icon name="linkedin" [size]="22" />
+          </a>
+        </li>
+      }
+      @if (site.s()['email_public']; as em) {
+        <li>
+          <a class="block text-ink-mute transition hover:text-accent" [href]="'mailto:' + em" aria-label="Email"><app-icon name="mail" [size]="22" /></a>
+        </li>
+      }
+    </ul>
+  `,
+})
+export class Socials {
+  site = inject(Site);
+}
+
+/** Buy-me-a-coffee button. */
+@Component({
+  selector: 'app-donate',
+  imports: [TPipe, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (site.s()['donate_url']; as url) {
+      <a
+        [href]="url"
+        target="_blank"
+        rel="noopener"
+        class="inline-flex items-center gap-2 rounded-full bg-[#ffdd00] px-4 py-2 text-sm font-bold text-[#0d0c22] shadow-sm transition hover:-translate-y-0.5 hover:shadow-md"
+      >
+        <app-icon name="coffee" [size]="16" /> {{ 'donate' | t }}
+      </a>
+    }
+  `,
+})
+export class Donate {
+  site = inject(Site);
+}
+
+/** Footer with the license line. */
+@Component({
+  selector: 'app-footer',
+  imports: [RouterLink, TPipe, Donate, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <footer class="mt-24 space-y-5 border-t border-line pt-8 text-sm text-ink-mute">
+      <div class="flex flex-wrap items-center gap-x-5 gap-y-3">
+        <app-donate />
+        <a routerLink="/time-machine" class="inline-flex items-center gap-1.5 hover:text-accent"><app-icon name="clock_rewind" [size]="16" /> {{ 'footer.time' | t }}</a>
+        <a routerLink="/blog" class="hover:text-accent">{{ 'nav.blog' | t }}</a>
+        <a routerLink="/privacy" class="hover:text-accent">{{ 'footer.privacy' | t }}</a>
+        <a href="/api/rss.xml" class="hover:text-accent">RSS</a>
+      </div>
+      <p class="max-w-md leading-relaxed">{{ 'footer.built' | t }}</p>
+      <p class="font-mono text-xs">
+        <a href="https://creativecommons.org/licenses/by-nc-sa/4.0/" target="_blank" rel="license noopener" class="hover:text-accent">CC BY-NC-SA 4.0</a>
+        2021-PRESENT © {{ site.s()['name'] || 'Max' }}
+      </p>
+    </footer>
+  `,
+})
+export class Footer {
+  site = inject(Site);
+}
+
+/** Log in / account link with unread badge. */
+@Component({
+  selector: 'app-account-link',
+  imports: [RouterLink, TPipe, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    @if (session.user(); as u) {
+      <a [routerLink]="session.isAdmin() ? '/admin' : '/account'" class="btn-ghost relative !py-1.5" [attr.aria-label]="(session.isAdmin() ? 'nav.admin' : 'nav.account') | t">
+        <app-icon [name]="session.isAdmin() ? 'shield' : 'user'" [size]="16" />
+        <span class="max-w-28 truncate">{{ u.name }}</span>
+        @if (session.unread() > 0) {
+          <span class="absolute -right-1.5 -top-1.5 grid h-5 min-w-5 place-items-center rounded-full bg-accent px-1 text-[11px] font-bold text-bg">{{ session.unread() }}</span>
+        }
+      </a>
+    } @else {
+      <a routerLink="/login" class="btn-ghost !py-1.5"><app-icon name="user" [size]="16" /> {{ 'nav.login' | t }}</a>
+    }
+  `,
+})
+export class AccountLink {
+  session = inject(Session);
+}
+
+/** Compact top bar for every page except the home page. */
+@Component({
+  selector: 'app-topbar',
+  imports: [RouterLink, RouterLinkActive, TPipe, Logo, Controls, AccountLink],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <header class="sticky top-0 z-40 border-b border-line/60 bg-bg/80 backdrop-blur">
+      <div class="mx-auto flex max-w-5xl items-center gap-3 px-4 py-2.5 sm:px-6">
+        <a routerLink="/" class="flex items-center gap-2.5 font-bold text-ink" aria-label="Home">
+          <app-logo [size]="34" />
+          <span class="hidden sm:inline">{{ site.s()['short_name'] || 'Max' }}</span>
+        </a>
+        <nav class="ml-2 flex items-center gap-1 text-sm">
+          <a routerLink="/blog" routerLinkActive="!text-accent" class="rounded-md px-2.5 py-1.5 text-ink-soft hover:text-accent">{{ 'nav.blog' | t }}</a>
+        </nav>
+        <div class="ml-auto flex items-center gap-1">
+          <app-controls class="hidden md:block" />
+          <app-account-link />
+        </div>
+      </div>
+    </header>
+  `,
+})
+export class Topbar {
+  site = inject(Site);
+}
+

@@ -1,0 +1,612 @@
+import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
+import { FormsModule } from '@angular/forms';
+import { Router, RouterLink } from '@angular/router';
+import { AdminUser, Api, Comment, ContactMsg, Conversation, Item, Message, Post, Stats } from '../core/api';
+import { I18n } from '../core/i18n';
+import { MdPipe } from '../core/markdown';
+import { Session, Site, Toast } from '../core/stores';
+import { Icon } from '../ui/icon';
+
+type Tab = 'overview' | 'posts' | 'comments' | 'inbox' | 'contacts' | 'content' | 'users';
+
+const KIND_TEMPLATES: Record<string, object> = {
+  experience: { period: '2026 — now', role: '', role_de: '', org: '', url: '', text: '', text_de: '', tags: [] },
+  education: { period: '', period_de: '', title: '', title_de: '', org: '', url: '', text: '', text_de: '' },
+  project: { name: '', url: '', repo: '', text: '', text_de: '', tags: [] },
+  skill: { group: '', group_de: '', items: [] },
+  language: { name: '', name_de: '', level: 3, note: '', note_de: '' },
+  cert: { name: '', year: '', url: '' },
+  beyond: { icon: '✨', text: '', text_de: '' },
+};
+
+const SETTING_FIELDS: { key: string; label: string; long?: boolean }[] = [
+  { key: 'name', label: 'Name' },
+  { key: 'short_name', label: 'Short name' },
+  { key: 'role', label: 'Role (EN)' },
+  { key: 'role_de', label: 'Role (DE)' },
+  { key: 'location', label: 'Location (EN)' },
+  { key: 'location_de', label: 'Location (DE)' },
+  { key: 'tagline', label: 'Tagline (EN)', long: true },
+  { key: 'tagline_de', label: 'Tagline (DE)', long: true },
+  { key: 'about', label: 'About (EN, markdown)', long: true },
+  { key: 'about_de', label: 'About (DE, markdown)', long: true },
+  { key: 'github_user', label: 'GitHub username' },
+  { key: 'linkedin_url', label: 'LinkedIn URL' },
+  { key: 'email_public', label: 'Public email (empty = hidden)' },
+  { key: 'donate_url', label: 'Buy-me-a-coffee URL (empty = hidden)' },
+  { key: 'open_to_work', label: 'Open to work (1 / 0)' },
+];
+
+/** The CMS: posts, moderation, inbox, contact form, site content, users, live room, CV. */
+@Component({
+  selector: 'app-admin',
+  imports: [FormsModule, RouterLink, MdPipe, Icon],
+  changeDetection: ChangeDetectionStrategy.OnPush,
+  template: `
+    <main id="content" class="mx-auto max-w-6xl px-4 py-10 sm:px-6">
+      <div class="mb-6 flex flex-wrap items-center justify-between gap-3">
+        <h1 class="text-3xl font-extrabold tracking-tight text-ink">Admin</h1>
+        <div class="flex gap-2">
+          <a routerLink="/account" class="btn-ghost"><app-icon name="user" [size]="15" /> Account</a>
+          <button class="btn-ghost" (click)="logout()"><app-icon name="logout" [size]="15" /> Log out</button>
+        </div>
+      </div>
+
+      <nav class="mb-8 flex gap-1 overflow-x-auto rounded-xl border border-line bg-surface p-1 text-sm" aria-label="Admin sections">
+        @for (t of tabs; track t.id) {
+          <button
+            class="relative inline-flex shrink-0 items-center gap-1.5 rounded-lg px-3 py-2 font-medium transition"
+            [class]="tab() === t.id ? 'bg-accent text-bg' : 'text-ink-soft hover:text-ink'"
+            (click)="open(t.id)"
+          >
+            <app-icon [name]="t.icon" [size]="15" /> {{ t.label }}
+            @if (t.badge && t.badge() > 0) {
+              <span class="rounded-full bg-red-500 px-1.5 text-[10px] font-bold text-white">{{ t.badge() }}</span>
+            }
+          </button>
+        }
+      </nav>
+
+      @switch (tab()) {
+        <!-- ============ overview ============ -->
+        @case ('overview') {
+          @if (stats(); as s) {
+            <div class="grid grid-cols-2 gap-3 md:grid-cols-4">
+              @for (k of statCards; track k.key) {
+                <button class="card p-4 text-left transition hover:border-accent" (click)="k.tab && open(k.tab)">
+                  <p class="text-xs font-semibold uppercase tracking-wider text-ink-mute">{{ k.label }}</p>
+                  <p class="mt-1 text-3xl font-extrabold text-ink">{{ $any(s)[k.key] }}</p>
+                </button>
+              }
+            </div>
+          }
+          <div class="mt-8 grid gap-6 md:grid-cols-2">
+            <section class="card space-y-3 p-5">
+              <h2 class="font-bold text-ink">CV (PDF)</h2>
+              <p class="text-sm">{{ site.content()?.hasCv ? 'A CV is uploaded and linked from the home page.' : 'No CV yet. Upload one to show the “Download CV” button.' }}</p>
+              <div class="flex flex-wrap gap-2">
+                <label class="btn cursor-pointer"><app-icon name="file" [size]="15" /> Upload PDF<input type="file" accept="application/pdf" class="hidden" (change)="uploadCv($event)" /></label>
+                @if (site.content()?.hasCv) {
+                  <a href="/api/cv" target="_blank" class="btn-ghost">View</a>
+                  <button class="btn-ghost !text-red-500" (click)="deleteCv()">Remove</button>
+                }
+              </div>
+            </section>
+            <section class="card space-y-3 p-5">
+              <h2 class="font-bold text-ink">Live room</h2>
+              <p class="text-sm">{{ (stats()?.online ?? 0) === 1 ? '1 person connected right now.' : (stats()?.online ?? 0) + ' people connected right now.' }} Hover a chat message to delete it, or clear the whole history.</p>
+              <button class="btn-ghost !text-red-500" (click)="clearChat()"><app-icon name="trash" [size]="15" /> Clear chat history</button>
+            </section>
+          </div>
+        }
+
+        <!-- ============ posts ============ -->
+        @case ('posts') {
+          @if (editing(); as p) {
+            <form class="space-y-4" (ngSubmit)="savePost()">
+              <div class="flex flex-wrap items-center gap-2">
+                <button type="button" class="btn-ghost" (click)="editing.set(null)"><app-icon name="arrow-left" [size]="15" /> Back</button>
+                <select class="field !w-auto" name="status" [(ngModel)]="p.status">
+                  <option value="draft">Draft</option>
+                  <option value="published">Published</option>
+                </select>
+                <button class="btn ml-auto"><app-icon name="check" [size]="15" /> Save</button>
+                @if (p.id) {
+                  <a [routerLink]="['/blog', p.slug]" target="_blank" class="btn-ghost">Preview</a>
+                }
+              </div>
+              <div class="grid gap-4 md:grid-cols-2">
+                <label><span class="label">Title (EN)</span><input class="field" name="title" [(ngModel)]="p.title" required (input)="autoSlug(p)" /></label>
+                <label><span class="label">Title (DE)</span><input class="field" name="title_de" [(ngModel)]="p.title_de" /></label>
+                <label><span class="label">Slug</span><input class="field font-mono" name="slug" [(ngModel)]="p.slug" required pattern="[a-z0-9]+(-[a-z0-9]+)*" /></label>
+                <label><span class="label">Tags (comma separated)</span><input class="field" name="tags" [(ngModel)]="tagText" /></label>
+                <label><span class="label">Summary (EN)</span><textarea class="field" name="summary" rows="2" [(ngModel)]="p.summary"></textarea></label>
+                <label><span class="label">Summary (DE)</span><textarea class="field" name="summary_de" rows="2" [(ngModel)]="p.summary_de"></textarea></label>
+              </div>
+              <div class="flex gap-2 text-sm">
+                <button type="button" class="chip" [class.!bg-accent]="bodyLang() === 'en'" [class.!text-bg]="bodyLang() === 'en'" (click)="bodyLang.set('en')">Body EN</button>
+                <button type="button" class="chip" [class.!bg-accent]="bodyLang() === 'de'" [class.!text-bg]="bodyLang() === 'de'" (click)="bodyLang.set('de')">Body DE</button>
+              </div>
+              <div class="grid gap-4 lg:grid-cols-2">
+                @if (bodyLang() === 'en') {
+                  <textarea class="field min-h-[28rem] font-mono text-sm" name="body" [(ngModel)]="p.body" placeholder="Markdown…"></textarea>
+                  <div class="card prose-site max-h-[28rem] overflow-y-auto p-5" [innerHTML]="p.body | md"></div>
+                } @else {
+                  <textarea class="field min-h-[28rem] font-mono text-sm" name="body_de" [(ngModel)]="p.body_de" placeholder="Markdown (Deutsch)…"></textarea>
+                  <div class="card prose-site max-h-[28rem] overflow-y-auto p-5" [innerHTML]="p.body_de | md"></div>
+                }
+              </div>
+            </form>
+          } @else {
+            <button class="btn mb-4" (click)="newPost()"><app-icon name="plus" [size]="15" /> New post</button>
+            <ul class="divide-y divide-line rounded-xl border border-line bg-surface">
+              @for (p of posts(); track p.id) {
+                <li class="flex flex-wrap items-center gap-3 px-4 py-3">
+                  <span class="chip" [class.!bg-amber-500/15]="p.status === 'draft'" [class.!text-amber-600]="p.status === 'draft'">{{ p.status }}</span>
+                  <button class="font-semibold text-ink hover:text-accent" (click)="edit(p)">{{ p.title }}</button>
+                  <span class="text-xs text-ink-mute">/{{ p.slug }} · {{ p.views }} views</span>
+                  <span class="ml-auto flex gap-1">
+                    <button class="icon-btn" (click)="edit(p)" aria-label="Edit"><app-icon name="pen" [size]="15" /></button>
+                    <button class="icon-btn hover:!text-red-500" (click)="removePost(p)" aria-label="Delete"><app-icon name="trash" [size]="15" /></button>
+                  </span>
+                </li>
+              } @empty {
+                <li class="px-4 py-6 text-sm text-ink-mute">No posts.</li>
+              }
+            </ul>
+          }
+        }
+
+        <!-- ============ comments ============ -->
+        @case ('comments') {
+          <div class="mb-4 flex gap-2">
+            <button class="chip" [class.!bg-accent]="onlyPending()" [class.!text-bg]="onlyPending()" (click)="onlyPending.set(true); loadComments()">Pending</button>
+            <button class="chip" [class.!bg-accent]="!onlyPending()" [class.!text-bg]="!onlyPending()" (click)="onlyPending.set(false); loadComments()">All</button>
+          </div>
+          <ul class="space-y-3">
+            @for (c of comments(); track c.id) {
+              <li class="card p-4">
+                <p class="text-xs text-ink-mute">
+                  <strong class="text-ink">{{ c.name }}</strong> {{ c.verified ? '(member)' : '(guest)' }} on <code>{{ c.thread }}</code> · {{ i18n.ago(c.createdAt) }} ·
+                  <span [class.text-amber-500]="c.status === 'pending'">{{ c.status }}</span>
+                </p>
+                <p class="mt-2 whitespace-pre-wrap text-sm">{{ c.body }}</p>
+                <div class="mt-3 flex gap-2">
+                  @if (c.status === 'pending') {
+                    <button class="btn !py-1.5" (click)="approve(c)"><app-icon name="check" [size]="14" /> Approve</button>
+                  }
+                  <button class="btn-ghost !py-1.5 !text-red-500" (click)="removeComment(c)"><app-icon name="trash" [size]="14" /> Delete</button>
+                </div>
+              </li>
+            } @empty {
+              <li class="text-sm text-ink-mute">Nothing here. 🎉</li>
+            }
+          </ul>
+        }
+
+        <!-- ============ inbox (DMs) ============ -->
+        @case ('inbox') {
+          <div class="grid gap-4 md:grid-cols-[18rem_1fr]">
+            <ul class="max-h-[32rem] divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
+              @for (c of conversations(); track c.userId) {
+                <li>
+                  <button class="w-full px-4 py-3 text-left transition hover:bg-bg" [class.bg-bg]="convUser()?.id === c.userId" (click)="openConv(c.userId)">
+                    <p class="flex items-center justify-between gap-2 text-sm font-semibold text-ink">
+                      <span class="truncate">{{ c.name }}</span>
+                      @if (c.unread) {
+                        <span class="rounded-full bg-accent px-1.5 text-[10px] text-bg">{{ c.unread }}</span>
+                      }
+                    </p>
+                    <p class="truncate text-xs text-ink-mute">{{ c.lastBody }}</p>
+                  </button>
+                </li>
+              } @empty {
+                <li class="px-4 py-6 text-sm text-ink-mute">No messages yet.</li>
+              }
+            </ul>
+            <section class="card flex min-h-[24rem] flex-col">
+              @if (convUser(); as u) {
+                <header class="border-b border-line px-4 py-3">
+                  <p class="font-semibold text-ink">{{ u.name }}</p>
+                  <a class="text-xs text-ink-mute hover:text-accent" [href]="'mailto:' + u.email">{{ u.email }}</a>
+                </header>
+                <ol class="flex-1 space-y-3 overflow-y-auto p-4">
+                  @for (m of convMessages(); track m.id) {
+                    <li class="flex" [class.justify-end]="m.fromAdmin">
+                      <div class="max-w-[80%] rounded-2xl px-4 py-2 text-sm" [class]="m.fromAdmin ? 'bg-accent text-bg' : 'bg-bg text-ink'">
+                        <p class="whitespace-pre-wrap">{{ m.body }}</p>
+                        <p class="mt-1 text-[10px] opacity-70">{{ i18n.ago(m.createdAt) }}{{ m.fromAdmin && m.readAt ? ' · seen' : '' }}</p>
+                      </div>
+                    </li>
+                  }
+                </ol>
+                <form class="flex gap-2 border-t border-line p-3" (ngSubmit)="sendReply()">
+                  <input class="field" name="reply" [(ngModel)]="replyText" placeholder="Reply…" />
+                  <button class="btn" [disabled]="!replyText.trim()"><app-icon name="send" [size]="15" /></button>
+                </form>
+              } @else {
+                <p class="m-auto text-sm text-ink-mute">Pick a conversation.</p>
+              }
+            </section>
+          </div>
+        }
+
+        <!-- ============ contact form ============ -->
+        @case ('contacts') {
+          <ul class="space-y-3">
+            @for (c of contacts(); track c.id) {
+              <li class="card p-4" [class.opacity-60]="c.handled">
+                <p class="text-sm">
+                  <strong class="text-ink">{{ c.name }}</strong> · <a class="link" [href]="'mailto:' + c.email + '?subject=Re: your message on tehcman'">{{ c.email }}</a> ·
+                  <span class="text-xs text-ink-mute">{{ i18n.ago(c.createdAt) }}</span>
+                </p>
+                <p class="mt-2 whitespace-pre-wrap text-sm">{{ c.message }}</p>
+                <div class="mt-3 flex gap-2">
+                  <button class="btn-ghost !py-1.5" (click)="toggleHandled(c)"><app-icon name="check" [size]="14" /> {{ c.handled ? 'Mark open' : 'Mark handled' }}</button>
+                  <button class="btn-ghost !py-1.5 !text-red-500" (click)="removeContact(c)"><app-icon name="trash" [size]="14" /> Delete</button>
+                </div>
+              </li>
+            } @empty {
+              <li class="text-sm text-ink-mute">No contact form messages.</li>
+            }
+          </ul>
+        }
+
+        <!-- ============ site content ============ -->
+        @case ('content') {
+          <section class="card mb-8 p-5">
+            <h2 class="mb-4 font-bold text-ink">Profile &amp; settings</h2>
+            <form class="grid gap-4 md:grid-cols-2" (ngSubmit)="saveSettings()">
+              @for (f of settingFields; track f.key) {
+                <label [class.md:col-span-2]="f.long">
+                  <span class="label">{{ f.label }}</span>
+                  @if (f.long) {
+                    <textarea class="field font-mono text-sm" rows="4" [name]="f.key" [(ngModel)]="settings[f.key]"></textarea>
+                  } @else {
+                    <input class="field" [name]="f.key" [(ngModel)]="settings[f.key]" />
+                  }
+                </label>
+              }
+              <div class="md:col-span-2"><button class="btn"><app-icon name="check" [size]="15" /> Save settings</button></div>
+            </form>
+          </section>
+
+          <section class="card p-5">
+            <div class="mb-4 flex flex-wrap items-center gap-2">
+              <h2 class="mr-auto font-bold text-ink">Sections</h2>
+              @for (k of kinds; track k) {
+                <button class="chip" [class.!bg-accent]="kind() === k" [class.!text-bg]="kind() === k" (click)="kind.set(k)">{{ k }}</button>
+              }
+            </div>
+            <p class="mb-4 text-xs text-ink-mute">Each entry is JSON. Fields ending in <code>_de</code> are the German version. Order with the sort number.</p>
+            <ul class="space-y-3">
+              @for (it of kindItems(); track it.id) {
+                <li class="rounded-xl border border-line p-3">
+                  <div class="mb-2 flex items-center gap-2">
+                    <input class="field !w-20 !py-1 text-xs" type="number" [(ngModel)]="drafts[it.id].sort" [name]="'sort' + it.id" aria-label="Sort" />
+                    <span class="truncate text-sm font-semibold text-ink">{{ it.data.name || it.data.role || it.data.title || it.data.group || it.data.text }}</span>
+                    <button class="btn ml-auto !py-1" (click)="saveItem(it)">Save</button>
+                    <button class="icon-btn hover:!text-red-500" (click)="removeItem(it)" aria-label="Delete"><app-icon name="trash" [size]="15" /></button>
+                  </div>
+                  <textarea class="field font-mono text-xs" rows="6" [(ngModel)]="drafts[it.id].json" [name]="'json' + it.id" spellcheck="false"></textarea>
+                </li>
+              }
+            </ul>
+            <button class="btn-ghost mt-4" (click)="addItem()"><app-icon name="plus" [size]="15" /> Add {{ kind() }}</button>
+          </section>
+        }
+
+        <!-- ============ users ============ -->
+        @case ('users') {
+          <div class="overflow-x-auto rounded-xl border border-line bg-surface">
+            <table class="w-full text-left text-sm">
+              <thead class="text-xs uppercase tracking-wider text-ink-mute">
+                <tr>
+                  <th class="px-4 py-3">Name</th>
+                  <th class="px-4 py-3">Email</th>
+                  <th class="px-4 py-3">Joined</th>
+                  <th class="px-4 py-3">Last seen</th>
+                  <th class="px-4 py-3"></th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-line">
+                @for (u of users(); track u.id) {
+                  <tr>
+                    <td class="px-4 py-3 font-medium text-ink">{{ u.name }} @if (u.role === 'admin') {<span class="chip ml-1">admin</span>}</td>
+                    <td class="px-4 py-3">{{ u.email }}</td>
+                    <td class="px-4 py-3">{{ i18n.date(u.createdAt) }}</td>
+                    <td class="px-4 py-3">{{ u.lastSeen ? i18n.ago(u.lastSeen) : '—' }}</td>
+                    <td class="px-4 py-3 text-right">
+                      @if (u.role !== 'admin') {
+                        <button class="icon-btn hover:!text-red-500" (click)="removeUser(u)" aria-label="Delete user"><app-icon name="trash" [size]="15" /></button>
+                      }
+                    </td>
+                  </tr>
+                }
+              </tbody>
+            </table>
+          </div>
+        }
+      }
+    </main>
+  `,
+})
+export class Admin implements OnInit {
+  private api = inject(Api);
+  private toast = inject(Toast);
+  private router = inject(Router);
+  session = inject(Session);
+  site = inject(Site);
+  i18n = inject(I18n);
+
+  tab = signal<Tab>('overview');
+  tabs: { id: Tab; label: string; icon: string; badge?: () => number }[] = [
+    { id: 'overview', label: 'Overview', icon: 'chart' },
+    { id: 'posts', label: 'Posts', icon: 'pen' },
+    { id: 'comments', label: 'Comments', icon: 'message', badge: () => this.session.badges().pending ?? 0 },
+    { id: 'inbox', label: 'Messages', icon: 'inbox', badge: () => this.session.badges().messages ?? 0 },
+    { id: 'contacts', label: 'Contact form', icon: 'mail', badge: () => this.session.badges().contacts ?? 0 },
+    { id: 'content', label: 'Site content', icon: 'layers' },
+    { id: 'users', label: 'Users', icon: 'users' },
+  ];
+  statCards: { key: keyof Stats; label: string; tab?: Tab }[] = [
+    { key: 'online', label: 'Online now' },
+    { key: 'users', label: 'Users', tab: 'users' },
+    { key: 'posts', label: 'Posts', tab: 'posts' },
+    { key: 'postViews', label: 'Post views', tab: 'posts' },
+    { key: 'comments', label: 'Comments', tab: 'comments' },
+    { key: 'pending', label: 'Awaiting review', tab: 'comments' },
+    { key: 'unreadMessages', label: 'Unread messages', tab: 'inbox' },
+    { key: 'openContacts', label: 'Open contact requests', tab: 'contacts' },
+  ];
+
+  stats = signal<Stats | null>(null);
+  posts = signal<Post[]>([]);
+  editing = signal<Partial<Post> | null>(null);
+  bodyLang = signal<'en' | 'de'>('en');
+  tagText = '';
+  comments = signal<Comment[]>([]);
+  onlyPending = signal(true);
+  conversations = signal<Conversation[]>([]);
+  convUser = signal<{ id: string; name: string; email: string } | null>(null);
+  convMessages = signal<Message[]>([]);
+  replyText = '';
+  contacts = signal<ContactMsg[]>([]);
+  users = signal<AdminUser[]>([]);
+  settingFields = SETTING_FIELDS;
+  settings: Record<string, string> = {};
+  kinds = Object.keys(KIND_TEMPLATES);
+  kind = signal('experience');
+  kindItems = computed(() => this.site.items(this.kind()));
+  drafts: Record<string, { json: string; sort: number }> = {};
+
+  ngOnInit() {
+    const t = (location.hash.slice(1) || 'overview') as Tab;
+    this.open(this.tabs.some((x) => x.id === t) ? t : 'overview');
+  }
+
+  open(t: Tab) {
+    this.tab.set(t);
+    history.replaceState(null, '', '/admin#' + t);
+    const load: Record<Tab, () => unknown> = {
+      overview: () => this.api.stats().then((s) => this.stats.set(s)),
+      posts: () => this.api.adminPosts().then((r) => this.posts.set(r.posts)),
+      comments: () => this.loadComments(),
+      inbox: () => this.api.inbox().then((r) => this.conversations.set(r.conversations)),
+      contacts: () => this.api.contacts().then((r) => this.contacts.set(r.contacts)),
+      content: () => this.loadContent(),
+      users: () => this.api.users().then((r) => this.users.set(r.users)),
+    };
+    Promise.resolve(load[t]()).catch((e) => this.toast.error(e));
+    this.session.refresh();
+  }
+
+  // posts
+  newPost() {
+    this.tagText = '';
+    this.editing.set({ title: '', slug: '', status: 'draft', body: '', body_de: '', summary: '', summary_de: '', title_de: '' });
+  }
+  edit(p: Post) {
+    this.tagText = p.tags.join(', ');
+    this.editing.set({ ...p });
+  }
+  autoSlug(p: Partial<Post>) {
+    if (p.id) return;
+    p.slug = (p.title ?? '')
+      .toLowerCase()
+      .normalize('NFKD')
+      .replace(/[^a-z0-9]+/g, '-')
+      .replace(/^-|-$/g, '')
+      .slice(0, 80);
+  }
+  async savePost() {
+    const p = this.editing()!;
+    const payload = { ...p, tags: this.tagText.split(',').map((t) => t.trim()).filter(Boolean) } as any;
+    try {
+      const r = p.id ? await this.api.updatePost(p.id, payload) : await this.api.createPost(payload);
+      this.editing.set(r.post);
+      this.toast.raw('success', 'Post saved');
+      this.api.adminPosts().then((x) => this.posts.set(x.posts));
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async removePost(p: Post) {
+    if (!confirm(`Delete “${p.title}” and its comments?`)) return;
+    try {
+      await this.api.deletePost(p.id);
+      this.posts.update((ps) => ps.filter((x) => x.id !== p.id));
+      this.toast.raw('success', 'Post deleted');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+
+  // comments
+  loadComments() {
+    return this.api.adminComments(this.onlyPending() ? 'pending' : undefined).then((r) => this.comments.set(r.comments));
+  }
+  async approve(c: Comment) {
+    try {
+      await this.api.approveComment(c.id);
+      this.toast.raw('success', 'Approved');
+      this.loadComments();
+      this.session.refresh();
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async removeComment(c: Comment) {
+    if (!confirm('Delete this comment?')) return;
+    try {
+      await this.api.deleteComment(c.id);
+      this.loadComments();
+      this.session.refresh();
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+
+  // inbox
+  async openConv(userId: string) {
+    try {
+      const r = await this.api.conversation(userId);
+      this.convUser.set(r.user);
+      this.convMessages.set(r.messages);
+      this.conversations.update((cs) => cs.map((c) => (c.userId === userId ? { ...c, unread: 0 } : c)));
+      this.session.refresh();
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async sendReply() {
+    const u = this.convUser();
+    if (!u || !this.replyText.trim()) return;
+    try {
+      const r = await this.api.reply(u.id, this.replyText.trim());
+      this.convMessages.update((m) => [...m, r.message]);
+      this.replyText = '';
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+
+  // contacts
+  async toggleHandled(c: ContactMsg) {
+    try {
+      await this.api.markContact(c.id, !c.handled);
+      this.contacts.update((cs) => cs.map((x) => (x.id === c.id ? { ...x, handled: !c.handled } : x)));
+      this.session.refresh();
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async removeContact(c: ContactMsg) {
+    if (!confirm('Delete this message?')) return;
+    try {
+      await this.api.deleteContact(c.id);
+      this.contacts.update((cs) => cs.filter((x) => x.id !== c.id));
+      this.session.refresh();
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+
+  // site content
+  async loadContent() {
+    await this.site.load(true);
+    this.settings = { ...this.site.s() };
+    this.drafts = {};
+    for (const it of this.site.content()?.items ?? []) this.drafts[it.id] = { json: JSON.stringify(it.data, null, 2), sort: it.sort };
+  }
+  async saveSettings() {
+    const out: Record<string, string> = {};
+    for (const f of SETTING_FIELDS) out[f.key] = this.settings[f.key] ?? '';
+    try {
+      await this.api.saveSettings(out);
+      await this.site.load(true);
+      this.toast.raw('success', 'Settings saved');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async saveItem(it: Item) {
+    let data: unknown;
+    try {
+      data = JSON.parse(this.drafts[it.id].json);
+    } catch {
+      this.toast.raw('error', 'Invalid JSON');
+      return;
+    }
+    try {
+      await this.api.saveItem(it.id, data, Number(this.drafts[it.id].sort));
+      await this.loadContent();
+      this.toast.raw('success', 'Saved');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async addItem() {
+    try {
+      await this.api.addItem(this.kind(), KIND_TEMPLATES[this.kind()]);
+      await this.loadContent();
+      this.toast.raw('info', 'Added an empty entry at the end. Fill it in and save.');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async removeItem(it: Item) {
+    if (!confirm('Delete this entry?')) return;
+    try {
+      await this.api.deleteItem(it.id);
+      await this.loadContent();
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+
+  // cv / live / users
+  async uploadCv(e: Event) {
+    const f = (e.target as HTMLInputElement).files?.[0];
+    if (!f) return;
+    try {
+      await this.api.uploadCv(f);
+      await this.site.load(true);
+      this.toast.raw('success', 'CV uploaded');
+    } catch (err) {
+      this.toast.error(err);
+    }
+  }
+  async deleteCv() {
+    if (!confirm('Remove the CV?')) return;
+    try {
+      await this.api.deleteCv();
+      await this.site.load(true);
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async clearChat() {
+    if (!confirm('Clear the whole live chat history?')) return;
+    try {
+      await this.api.clearChat();
+      this.toast.raw('success', 'Chat cleared');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async removeUser(u: AdminUser) {
+    if (!confirm(`Delete ${u.name} (${u.email}) with all comments and messages?`)) return;
+    try {
+      await this.api.deleteUser(u.id);
+      this.users.update((us) => us.filter((x) => x.id !== u.id));
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async logout() {
+    await this.api.logout().catch(() => {});
+    this.session.set(null);
+    this.router.navigateByUrl('/');
+  }
+}
