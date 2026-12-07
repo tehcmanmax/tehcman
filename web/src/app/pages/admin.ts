@@ -34,6 +34,9 @@ const SETTING_FIELDS: { key: string; label: string; long?: boolean }[] = [
   { key: 'linkedin_url', label: 'LinkedIn URL' },
   { key: 'email_public', label: 'Public email (empty = hidden)' },
   { key: 'donate_url', label: 'Buy-me-a-coffee URL (empty = hidden)' },
+  { key: 'tip_btc', label: 'Bitcoin (BTC) tip address (optional)' },
+  { key: 'tip_eth', label: 'Ethereum / EVM tip address (optional)' },
+  { key: 'tip_sol', label: 'Solana (SOL) tip address (optional)' },
   { key: 'open_to_work', label: 'Open to work (1 / 0)' },
 ];
 

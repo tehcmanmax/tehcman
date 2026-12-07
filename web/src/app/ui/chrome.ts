@@ -1,4 +1,4 @@
-import { ChangeDetectionStrategy, Component, inject } from '@angular/core';
+import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink, RouterLinkActive } from '@angular/router';
 import { I18n, TPipe } from '../core/i18n';
 import { Music } from '../core/music';
@@ -88,7 +88,7 @@ export class Socials {
   site = inject(Site);
 }
 
-/** Buy-me-a-coffee button. */
+/** Buy-me-a-coffee link and/or crypto tip jar modal (configured in /admin → Site content). */
 @Component({
   selector: 'app-donate',
   imports: [TPipe, Icon],
@@ -104,10 +104,95 @@ export class Socials {
         <app-icon name="coffee" [size]="16" /> {{ 'donate' | t }}
       </a>
     }
+    @if (wallets().length) {
+      <button
+        type="button"
+        (click)="open.set(true)"
+        [class]="
+          site.s()['donate_url']
+            ? 'btn-ghost !rounded-full !py-2 !text-sm'
+            : 'inline-flex items-center gap-2 rounded-full bg-[#ffdd00] px-4 py-2 text-sm font-bold text-[#0d0c22] shadow-sm transition hover:-translate-y-0.5 hover:shadow-md'
+        "
+      >
+        <app-icon name="coffee" [size]="16" /> {{ (site.s()['donate_url'] ? 'tip.btn' : 'donate') | t }}
+      </button>
+    }
+    @if (open()) {
+      <div
+        class="fixed inset-0 z-[95] grid place-items-center bg-black/75 p-4 backdrop-blur-sm"
+        (click)="open.set(false)"
+        role="dialog"
+        aria-modal="true"
+        aria-labelledby="tip-title"
+      >
+        <div class="card w-full max-w-md space-y-4 p-6 text-left shadow-2xl" (click)="$event.stopPropagation()">
+          <header class="flex items-start justify-between gap-3">
+            <div>
+              <h2 id="tip-title" class="text-lg font-bold text-ink">{{ 'tip.title' | t }}</h2>
+              <p class="mt-1 text-xs leading-relaxed text-ink-mute">{{ 'tip.sub' | t }}</p>
+            </div>
+            <button type="button" class="icon-btn -mr-1 -mt-1" (click)="open.set(false)" aria-label="Close">
+              <app-icon name="x" [size]="18" />
+            </button>
+          </header>
+          <ul class="space-y-3">
+            @for (w of wallets(); track w.key) {
+              <li class="rounded-xl border border-line bg-bg p-3.5">
+                <div class="flex items-center justify-between gap-2">
+                  <span class="flex items-center gap-2 text-sm font-bold text-ink">
+                    <span class="chip !px-2 !py-0 font-mono text-[11px]">{{ w.symbol }}</span>
+                    {{ w.label }}
+                  </span>
+                  <button type="button" class="btn-ghost !px-2.5 !py-1 text-xs" (click)="copy(w.key, w.address)">
+                    <app-icon [name]="copied() === w.key ? 'check' : 'copy'" [size]="13" />
+                    {{ (copied() === w.key ? 'tip.copied' : 'tip.copy') | t }}
+                  </button>
+                </div>
+                <p class="mt-2 select-all break-all font-mono text-xs text-ink-soft">{{ w.address }}</p>
+                <p class="mt-1 text-[11px] text-ink-mute">{{ w.network }}</p>
+              </li>
+            }
+          </ul>
+          <p class="text-[11px] text-ink-mute">{{ 'tip.note' | t }}</p>
+        </div>
+      </div>
+    }
   `,
+  host: {
+    class: 'contents',
+    '(document:keydown.escape)': 'open.set(false)',
+  },
 })
 export class Donate {
   site = inject(Site);
+  private toast = inject(Toast);
+  open = signal(false);
+  copied = signal<string | null>(null);
+
+  wallets = computed(() => {
+    const s = this.site.s();
+    const defs = [
+      { key: 'tip_btc', symbol: 'BTC', label: 'Bitcoin', network: 'Bitcoin mainnet' },
+      { key: 'tip_eth', symbol: 'ETH', label: 'Ethereum / EVM', network: 'Ethereum, Arbitrum, Base, Optimism (ETH / USDC)' },
+      { key: 'tip_sol', symbol: 'SOL', label: 'Solana', network: 'Solana mainnet (SOL / USDC)' },
+    ];
+    return defs
+      .map((d) => ({ ...d, address: (s[d.key] ?? '').trim() }))
+      .filter((d) => d.address.length > 0);
+  });
+
+  async copy(key: string, address: string) {
+    try {
+      await navigator.clipboard.writeText(address);
+      this.copied.set(key);
+      this.toast.ok('misc.copy');
+      window.setTimeout(() => {
+        if (this.copied() === key) this.copied.set(null);
+      }, 2000);
+    } catch {
+      this.toast.raw('info', address);
+    }
+  }
 }
 
 /** Footer with the license line. */
