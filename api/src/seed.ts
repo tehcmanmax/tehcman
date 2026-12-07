@@ -95,6 +95,18 @@ export const seedItems: Item[] = [
   {
     kind: 'project',
     data: {
+      name: 'Saynudge',
+      url: 'https://tehcmanmax.github.io/saynudge/',
+      repo: 'https://github.com/tehcmanmax/saynudge',
+      text: 'Open-source, privacy-focused Android lock-screen voice reminder app. Transcribes via Groq Whisper free tier or a zero-network offline mode, resets expired notes to a 30-day Bin at 4:00 AM, and syncs optionally with DAVx5.',
+      text_de: 'Open-Source-Android-App für private Sprach-Erinnerungen direkt vom Sperrbildschirm. Transkribiert kostenlos über Groq Whisper oder lokal im Offline-Modus, verschiebt abgelaufene Notizen um 4:00 Uhr in einen 30-Tage-Papierkorb und synchronisiert optional per DAVx5.',
+      tags: ['Kotlin', 'Jetpack Compose', 'Android', 'Whisper', 'DAVx5'],
+      featured: true,
+    },
+  },
+  {
+    kind: 'project',
+    data: {
       name: 'Stateris',
       url: 'https://tehcmanmax.github.io/stateris/',
       repo: 'https://github.com/tehcmanmax/stateris',
