@@ -540,10 +540,11 @@ admin.get('/stats', async (c) => {
     q(`SELECT COUNT(*) n FROM messages WHERE from_admin = 0 AND read_at IS NULL`),
     q(`SELECT COUNT(*) n FROM contacts WHERE handled = 0`),
     q(`SELECT COALESCE(SUM(views), 0) n FROM posts`),
+    q(`SELECT COUNT(*) n FROM notes`),
   ]);
   const n = (i: number) => (r[i].results[0] as any).n as number;
   const live = (await (await lobby(c.env).fetch('https://lobby/state')).json()) as { online: number };
-  return c.json({ users: n(0), posts: n(1), comments: n(2), pending: n(3), unreadMessages: n(4), openContacts: n(5), postViews: n(6), online: live.online });
+  return c.json({ users: n(0), posts: n(1), comments: n(2), pending: n(3), unreadMessages: n(4), openContacts: n(5), postViews: n(6), notes: n(7), online: live.online });
 });
 
 // posts
@@ -617,6 +618,73 @@ admin.delete('/posts/:id', async (c) => {
     c.env.DB.prepare(`DELETE FROM comments WHERE thread = ?`).bind(`post:${p!.slug}`),
     c.env.DB.prepare(`DELETE FROM posts WHERE id = ?`).bind(c.req.param('id')),
   ]);
+  return c.json({ ok: true });
+});
+
+// personal notes (strictly admin-only — never returned from public endpoints or RSS)
+type NoteRow = {
+  id: string; title: string; body: string; tags: string; pinned: number; created_at: number; updated_at: number;
+};
+const noteOut = (r: NoteRow) => ({
+  id: r.id,
+  title: r.title,
+  body: r.body,
+  tags: r.tags ? r.tags.split(',').map((t) => t.trim()).filter(Boolean) : [],
+  pinned: !!r.pinned,
+  createdAt: r.created_at,
+  updatedAt: r.updated_at,
+});
+function noteFields(b: any) {
+  const tags = Array.isArray(b.tags) ? b.tags.join(',') : String(b.tags ?? '');
+  return {
+    title: str(b.title, 1, 200, 'Title'),
+    body: typeof b.body === 'string' ? b.body.slice(0, 200_000) : '',
+    tags: tags.slice(0, 240),
+    pinned: b.pinned ? 1 : 0,
+  };
+}
+
+admin.get('/notes', async (c) => {
+  const rows = await c.env.DB.prepare(`SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC LIMIT 500`).all<NoteRow>();
+  return c.json({ notes: rows.results.map(noteOut) });
+});
+
+admin.get('/notes/:id', async (c) => {
+  const row = await c.env.DB.prepare(`SELECT * FROM notes WHERE id = ?`).bind(c.req.param('id')).first<NoteRow>();
+  if (!row) fail(404, 'not_found', 'Note not found.');
+  return c.json({ note: noteOut(row!) });
+});
+
+admin.post('/notes', async (c) => {
+  const f = noteFields(await body(c));
+  const id = uid();
+  const t = now();
+  await c.env.DB.prepare(
+    `INSERT INTO notes (id, title, body, tags, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  )
+    .bind(id, f.title, f.body, f.tags, f.pinned, t, t)
+    .run();
+  const row = await c.env.DB.prepare(`SELECT * FROM notes WHERE id = ?`).bind(id).first<NoteRow>();
+  return c.json({ note: noteOut(row!) }, 201);
+});
+
+admin.put('/notes/:id', async (c) => {
+  const f = noteFields(await body(c));
+  const id = c.req.param('id');
+  const t = now();
+  const r = await c.env.DB.prepare(
+    `UPDATE notes SET title = ?, body = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ?`,
+  )
+    .bind(f.title, f.body, f.tags, f.pinned, t, id)
+    .run();
+  if (!r.meta.changes) fail(404, 'not_found', 'Note not found.');
+  const row = await c.env.DB.prepare(`SELECT * FROM notes WHERE id = ?`).bind(id).first<NoteRow>();
+  return c.json({ note: noteOut(row!) });
+});
+
+admin.delete('/notes/:id', async (c) => {
+  const r = await c.env.DB.prepare(`DELETE FROM notes WHERE id = ?`).bind(c.req.param('id')).run();
+  if (!r.meta.changes) fail(404, 'not_found', 'Note not found.');
   return c.json({ ok: true });
 });
 

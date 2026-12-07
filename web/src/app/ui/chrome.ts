@@ -247,7 +247,7 @@ export class AccountLink {
 /** Compact top bar for every page except the home page. */
 @Component({
   selector: 'app-topbar',
-  imports: [RouterLink, RouterLinkActive, TPipe, Logo, Controls, AccountLink],
+  imports: [RouterLink, RouterLinkActive, TPipe, Logo, Controls, AccountLink, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <header class="sticky top-0 z-40 border-b border-line/60 bg-bg/80 backdrop-blur">
@@ -258,6 +258,11 @@ export class AccountLink {
         </a>
         <nav class="ml-2 flex items-center gap-1 text-sm">
           <a routerLink="/blog" routerLinkActive="!text-accent" class="rounded-md px-2.5 py-1.5 text-ink-soft hover:text-accent">{{ 'nav.blog' | t }}</a>
+          @if (session.isAdmin()) {
+            <a routerLink="/admin" fragment="notes" class="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-ink-soft hover:text-accent">
+              <app-icon name="lock" [size]="13" /> Notes
+            </a>
+          }
         </nav>
         <div class="ml-auto flex items-center gap-1">
           <app-controls class="hidden md:block" />
@@ -269,5 +274,6 @@ export class AccountLink {
 })
 export class Topbar {
   site = inject(Site);
+  session = inject(Session);
 }
 

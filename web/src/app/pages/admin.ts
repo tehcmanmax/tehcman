@@ -1,13 +1,14 @@
 import { ChangeDetectionStrategy, Component, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { Router, RouterLink } from '@angular/router';
-import { AdminUser, Api, Comment, ContactMsg, Conversation, Item, Message, Post, Stats } from '../core/api';
+import { AdminUser, Api, Comment, ContactMsg, Conversation, Item, Message, Note, Post, Stats } from '../core/api';
 import { I18n } from '../core/i18n';
 import { MdPipe } from '../core/markdown';
 import { Session, Site, Toast } from '../core/stores';
 import { Icon } from '../ui/icon';
 
-type Tab = 'overview' | 'posts' | 'comments' | 'inbox' | 'contacts' | 'content' | 'users';
+type Tab = 'overview' | 'notes' | 'posts' | 'comments' | 'inbox' | 'contacts' | 'content' | 'users';
+type NoteView = 'read' | 'edit' | 'split';
 
 const KIND_TEMPLATES: Record<string, object> = {
   experience: { period: '2026 — now', role: '', role_de: '', org: '', url: '', text: '', text_de: '', tags: [] },
@@ -99,6 +100,179 @@ const SETTING_FIELDS: { key: string; label: string; long?: boolean }[] = [
               <h2 class="font-bold text-ink">Live room</h2>
               <p class="text-sm">{{ (stats()?.online ?? 0) === 1 ? '1 person connected right now.' : (stats()?.online ?? 0) + ' people connected right now.' }} Hover a chat message to delete it, or clear the whole history.</p>
               <button class="btn-ghost !text-red-500" (click)="clearChat()"><app-icon name="trash" [size]="15" /> Clear chat history</button>
+            </section>
+          </div>
+        }
+
+        <!-- ============ personal notes (admin-only) ============ -->
+        @case ('notes') {
+          <div class="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-line bg-surface px-4 py-2.5 text-xs text-ink-mute">
+            <span class="inline-flex items-center gap-1.5 font-medium text-ink">
+              <app-icon name="lock" [size]="14" class="text-accent" />
+              Private admin notes — visible only to admins ({{ notes().length }})
+            </span>
+            <div class="flex flex-wrap items-center gap-2">
+              <label class="btn-ghost cursor-pointer !py-1 text-xs">
+                <app-icon name="upload" [size]="13" /> Import .md
+                <input type="file" accept=".md,.markdown,.txt,text/markdown,text/plain" class="hidden" (change)="importNoteFile($event)" />
+              </label>
+              <button type="button" class="btn !py-1 text-xs" (click)="newNote()">
+                <app-icon name="plus" [size]="13" /> New note
+              </button>
+            </div>
+          </div>
+
+          <div class="grid gap-4 lg:grid-cols-[19rem_1fr]">
+            <!-- Sidebar -->
+            <aside class="space-y-3">
+              <div class="relative">
+                <app-icon name="search" [size]="14" class="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-ink-mute" />
+                <input
+                  class="field !py-2 !pl-9 text-sm"
+                  name="noteQuery"
+                  [ngModel]="noteQuery()"
+                  (ngModelChange)="noteQuery.set($event)"
+                  placeholder="Search notes & tags…"
+                />
+              </div>
+
+              @if (noteAllTags().length) {
+                <div class="flex flex-wrap gap-1.5">
+                  <button
+                    type="button"
+                    class="chip cursor-pointer text-[11px]"
+                    [class.!bg-accent]="!noteTagFilter()"
+                    [class.!text-bg]="!noteTagFilter()"
+                    (click)="noteTagFilter.set(null)"
+                  >All</button>
+                  @for (tg of noteAllTags(); track tg) {
+                    <button
+                      type="button"
+                      class="chip cursor-pointer text-[11px]"
+                      [class.!bg-accent]="noteTagFilter() === tg"
+                      [class.!text-bg]="noteTagFilter() === tg"
+                      (click)="noteTagFilter.set(noteTagFilter() === tg ? null : tg)"
+                    >#{{ tg }}</button>
+                  }
+                </div>
+              }
+
+              <ul class="max-h-[38rem] divide-y divide-line overflow-y-auto rounded-xl border border-line bg-surface">
+                @for (n of filteredNotes(); track n.id) {
+                  <li>
+                    <button
+                      type="button"
+                      class="w-full px-4 py-3 text-left transition hover:bg-bg"
+                      [class.bg-bg]="activeNote()?.id === n.id"
+                      (click)="selectNote(n)"
+                    >
+                      <p class="flex items-center gap-1.5 text-sm font-semibold text-ink">
+                        @if (n.pinned) {
+                          <app-icon name="pin" [size]="12" class="text-accent" />
+                        }
+                        <span class="truncate">{{ n.title }}</span>
+                      </p>
+                      <p class="mt-1 line-clamp-2 text-xs text-ink-mute">{{ noteSnippet(n.body) }}</p>
+                      <div class="mt-2 flex flex-wrap items-center gap-1.5 text-[10px] text-ink-mute">
+                        <span>{{ i18n.ago(n.updatedAt) }}</span>
+                        @for (tg of n.tags.slice(0, 3); track tg) {
+                          <span class="rounded bg-accent-soft px-1.5 py-0.5 font-medium text-accent">{{ tg }}</span>
+                        }
+                      </div>
+                    </button>
+                  </li>
+                } @empty {
+                  <li class="px-4 py-6 text-sm text-ink-mute">
+                    {{ notes().length ? 'No notes match this filter.' : 'No personal notes yet.' }}
+                  </li>
+                }
+              </ul>
+            </aside>
+
+            <!-- Reader / Editor -->
+            <section class="card min-h-[32rem] p-5">
+              @if (activeNote(); as n) {
+                <div class="mb-4 flex flex-wrap items-center gap-2 border-b border-line pb-3">
+                  <div class="inline-flex rounded-lg border border-line bg-bg p-0.5 text-xs">
+                    <button type="button" class="rounded-md px-2.5 py-1 font-medium" [class]="noteView() === 'read' ? 'bg-accent text-bg' : 'text-ink-soft hover:text-ink'" (click)="noteView.set('read')">Read</button>
+                    <button type="button" class="rounded-md px-2.5 py-1 font-medium" [class]="noteView() === 'edit' ? 'bg-accent text-bg' : 'text-ink-soft hover:text-ink'" (click)="noteView.set('edit')">Edit</button>
+                    <button type="button" class="hidden rounded-md px-2.5 py-1 font-medium sm:inline-block" [class]="noteView() === 'split' ? 'bg-accent text-bg' : 'text-ink-soft hover:text-ink'" (click)="noteView.set('split')">Split</button>
+                  </div>
+
+                  <button
+                    type="button"
+                    class="icon-btn"
+                    [attr.aria-pressed]="n.pinned"
+                    [title]="n.pinned ? 'Unpin note' : 'Pin note'"
+                    (click)="togglePinNote(n)"
+                  >
+                    <app-icon name="pin" [size]="15" />
+                  </button>
+                  <button type="button" class="icon-btn" title="Copy Markdown" (click)="copyNoteMarkdown(n)">
+                    <app-icon name="copy" [size]="15" />
+                  </button>
+                  <button type="button" class="icon-btn" title="Download .md" (click)="downloadNoteMarkdown(n)">
+                    <app-icon name="download" [size]="15" />
+                  </button>
+
+                  <div class="ml-auto flex items-center gap-2">
+                    @if (noteView() !== 'read' || !n.id) {
+                      <button type="button" class="btn !py-1.5 text-xs" [disabled]="savingNote()" (click)="saveNote()">
+                        <app-icon name="check" [size]="14" /> {{ savingNote() ? 'Saving…' : 'Save' }}
+                      </button>
+                    }
+                    @if (n.id) {
+                      <button type="button" class="icon-btn hover:!text-red-500" title="Delete note" (click)="removeNote(n)">
+                        <app-icon name="trash" [size]="15" />
+                      </button>
+                    }
+                  </div>
+                </div>
+
+                @if (noteView() === 'read') {
+                  <div class="mb-4">
+                    <h2 class="text-2xl font-extrabold tracking-tight text-ink">{{ n.title }}</h2>
+                    <div class="mt-2 flex flex-wrap items-center gap-2 text-xs text-ink-mute">
+                      @if (n.updatedAt) {
+                        <span>Updated {{ i18n.date(n.updatedAt) }} ({{ i18n.ago(n.updatedAt) }})</span>
+                      }
+                      @for (tg of noteTagList(); track tg) {
+                        <span class="chip !py-0 text-[11px]">#{{ tg }}</span>
+                      }
+                    </div>
+                  </div>
+                  <article class="prose-site" [innerHTML]="n.body | md"></article>
+                } @else {
+                  <div class="mb-4 grid gap-3 sm:grid-cols-[1fr_14rem]">
+                    <label>
+                      <span class="label">Title</span>
+                      <input class="field" name="noteTitle" [(ngModel)]="n.title" placeholder="Note title…" required maxlength="200" />
+                    </label>
+                    <label>
+                      <span class="label">Tags (comma separated)</span>
+                      <input class="field" name="noteTags" [(ngModel)]="noteTagsText" placeholder="stateris, android, release" />
+                    </label>
+                  </div>
+                  <div class="grid gap-4" [class.xl:grid-cols-2]="noteView() === 'split'">
+                    <textarea
+                      class="field min-h-[28rem] font-mono text-sm leading-relaxed"
+                      name="noteBody"
+                      [(ngModel)]="n.body"
+                      placeholder="Write Markdown notes here…"
+                    ></textarea>
+                    @if (noteView() === 'split') {
+                      <div class="prose-site max-h-[34rem] overflow-y-auto rounded-xl border border-line bg-bg p-4" [innerHTML]="n.body | md"></div>
+                    }
+                  </div>
+                }
+              } @else {
+                <div class="grid min-h-[28rem] place-items-center text-center">
+                  <div class="space-y-3">
+                    <p class="text-sm text-ink-mute">Select a note on the left, import a <code>.md</code> file, or create a new private note.</p>
+                    <button type="button" class="btn" (click)="newNote()"><app-icon name="plus" [size]="15" /> New note</button>
+                  </div>
+                </div>
+              }
             </section>
           </div>
         }
@@ -345,6 +519,7 @@ export class Admin implements OnInit {
   tab = signal<Tab>('overview');
   tabs: { id: Tab; label: string; icon: string; badge?: () => number }[] = [
     { id: 'overview', label: 'Overview', icon: 'chart' },
+    { id: 'notes', label: 'Notes', icon: 'lock' },
     { id: 'posts', label: 'Posts', icon: 'pen' },
     { id: 'comments', label: 'Comments', icon: 'message', badge: () => this.session.badges().pending ?? 0 },
     { id: 'inbox', label: 'Messages', icon: 'inbox', badge: () => this.session.badges().messages ?? 0 },
@@ -355,6 +530,7 @@ export class Admin implements OnInit {
   statCards: { key: keyof Stats; label: string; tab?: Tab }[] = [
     { key: 'online', label: 'Online now' },
     { key: 'users', label: 'Users', tab: 'users' },
+    { key: 'notes', label: 'Private notes', tab: 'notes' },
     { key: 'posts', label: 'Posts', tab: 'posts' },
     { key: 'postViews', label: 'Post views', tab: 'posts' },
     { key: 'comments', label: 'Comments', tab: 'comments' },
@@ -364,6 +540,27 @@ export class Admin implements OnInit {
   ];
 
   stats = signal<Stats | null>(null);
+  notes = signal<Note[]>([]);
+  activeNote = signal<Partial<Note> | null>(null);
+  noteView = signal<NoteView>('read');
+  noteQuery = signal('');
+  noteTagFilter = signal<string | null>(null);
+  noteTagsText = '';
+  savingNote = signal(false);
+  noteAllTags = computed(() => {
+    const s = new Set<string>();
+    for (const n of this.notes()) for (const t of n.tags) s.add(t);
+    return [...s].sort();
+  });
+  filteredNotes = computed(() => {
+    const q = this.noteQuery().trim().toLowerCase();
+    const tf = this.noteTagFilter();
+    return this.notes().filter((n) => {
+      if (tf && !n.tags.includes(tf)) return false;
+      if (!q) return true;
+      return n.title.toLowerCase().includes(q) || n.body.toLowerCase().includes(q) || n.tags.some((t) => t.toLowerCase().includes(q));
+    });
+  });
   posts = signal<Post[]>([]);
   editing = signal<Partial<Post> | null>(null);
   bodyLang = signal<'en' | 'de'>('en');
@@ -393,6 +590,7 @@ export class Admin implements OnInit {
     history.replaceState(null, '', '/admin#' + t);
     const load: Record<Tab, () => unknown> = {
       overview: () => this.api.stats().then((s) => this.stats.set(s)),
+      notes: () => this.loadNotes(),
       posts: () => this.api.adminPosts().then((r) => this.posts.set(r.posts)),
       comments: () => this.loadComments(),
       inbox: () => this.api.inbox().then((r) => this.conversations.set(r.conversations)),
@@ -402,6 +600,124 @@ export class Admin implements OnInit {
     };
     Promise.resolve(load[t]()).catch((e) => this.toast.error(e));
     this.session.refresh();
+  }
+
+  // personal notes (admin-only)
+  async loadNotes() {
+    const r = await this.api.adminNotes();
+    this.notes.set(r.notes);
+    const cur = this.activeNote();
+    if (!cur && r.notes.length) {
+      this.selectNote(r.notes[0]);
+    } else if (cur?.id) {
+      const fresh = r.notes.find((x) => x.id === cur.id);
+      if (fresh) this.selectNote(fresh, this.noteView());
+    }
+  }
+  selectNote(n: Note, view: NoteView = 'read') {
+    this.noteTagsText = n.tags.join(', ');
+    this.activeNote.set({ ...n });
+    this.noteView.set(view);
+  }
+  newNote() {
+    this.noteTagsText = '';
+    this.activeNote.set({ title: '', body: '', tags: [], pinned: false });
+    this.noteView.set('edit');
+  }
+  noteTagList(): string[] {
+    return this.noteTagsText.split(',').map((t) => t.trim()).filter(Boolean);
+  }
+  noteSnippet(body: string): string {
+    return (body || '').replace(/[#>*`_\[\]\-|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Empty note';
+  }
+  async saveNote() {
+    const n = this.activeNote();
+    if (!n) return;
+    const title = (n.title ?? '').trim();
+    if (!title) {
+      this.toast.raw('error', 'Title is required');
+      return;
+    }
+    this.savingNote.set(true);
+    try {
+      const payload = { title, body: n.body ?? '', tags: this.noteTagList(), pinned: !!n.pinned };
+      const r = n.id ? await this.api.updateNote(n.id, payload) : await this.api.createNote(payload);
+      this.noteTagsText = r.note.tags.join(', ');
+      this.activeNote.set({ ...r.note });
+      this.toast.raw('success', 'Private note saved');
+      const all = await this.api.adminNotes();
+      this.notes.set(all.notes);
+    } catch (e) {
+      this.toast.error(e);
+    } finally {
+      this.savingNote.set(false);
+    }
+  }
+  async togglePinNote(n: Partial<Note>) {
+    n.pinned = !n.pinned;
+    if (!n.id) {
+      this.activeNote.set({ ...n });
+      return;
+    }
+    try {
+      const r = await this.api.updateNote(n.id, {
+        title: n.title ?? 'Untitled',
+        body: n.body ?? '',
+        tags: this.noteTagList(),
+        pinned: !!n.pinned,
+      });
+      this.activeNote.set({ ...r.note });
+      const all = await this.api.adminNotes();
+      this.notes.set(all.notes);
+      this.toast.raw('success', r.note.pinned ? 'Pinned note' : 'Unpinned note');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async removeNote(n: Partial<Note>) {
+    if (!n.id || !confirm(`Delete private note “${n.title}”?`)) return;
+    try {
+      await this.api.deleteNote(n.id);
+      const next = this.notes().filter((x) => x.id !== n.id);
+      this.notes.set(next);
+      this.activeNote.set(next[0] ? { ...next[0] } : null);
+      this.noteTagsText = next[0] ? next[0].tags.join(', ') : '';
+      this.noteView.set('read');
+      this.toast.raw('success', 'Note deleted');
+    } catch (e) {
+      this.toast.error(e);
+    }
+  }
+  async importNoteFile(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const f = input.files?.[0];
+    input.value = '';
+    if (!f) return;
+    const body = await f.text();
+    const heading = /^#\s+(.+)$/m.exec(body)?.[1]?.trim();
+    const fallbackTitle = f.name.replace(/\.(md|markdown|txt)$/i, '');
+    this.noteTagsText = 'imported';
+    this.activeNote.set({ title: (heading || fallbackTitle).slice(0, 200), body: body.slice(0, 200_000), tags: ['imported'], pinned: false });
+    this.noteView.set('split');
+    this.toast.raw('info', 'Loaded file into editor. Click Save to store privately.');
+  }
+  async copyNoteMarkdown(n: Partial<Note>) {
+    try {
+      await navigator.clipboard.writeText(n.body ?? '');
+      this.toast.raw('success', 'Markdown copied');
+    } catch {
+      this.toast.raw('error', 'Could not access clipboard');
+    }
+  }
+  downloadNoteMarkdown(n: Partial<Note>) {
+    const slug = (n.title || 'note').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '') || 'note';
+    const blob = new Blob([n.body ?? ''], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${slug}.md`;
+    a.click();
+    URL.revokeObjectURL(url);
   }
 
   // posts

@@ -283,6 +283,34 @@ html.custom-cursor [contenteditable] {
     border-radius: 0.75rem;
     max-width: 100%;
   }
+  .prose-site hr {
+    border: 0;
+    border-top: 1px solid var(--line);
+    margin: 1.5rem 0;
+  }
+  .prose-site table {
+    width: 100%;
+    border-collapse: collapse;
+    margin: 0 0 1.25rem;
+    font-size: 0.85rem;
+    display: block;
+    overflow-x: auto;
+  }
+  .prose-site th,
+  .prose-site td {
+    border: 1px solid var(--line);
+    padding: 0.45rem 0.7rem;
+    text-align: left;
+  }
+  .prose-site th {
+    background: var(--accent-soft);
+    color: var(--ink);
+    font-weight: 600;
+  }
+  .prose-site input[type='checkbox'] {
+    accent-color: var(--accent);
+    margin-right: 0.45rem;
+  }
 }
 
 /* Ad-block bait must look like an ad to blockers but never be visible. */

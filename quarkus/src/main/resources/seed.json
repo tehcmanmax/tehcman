@@ -93,6 +93,24 @@
     {
       "kind": "project",
       "data": {
+        "name": "Stateris",
+        "url": "https://tehcmanmax.github.io/stateris/",
+        "repo": "https://github.com/tehcmanmax/stateris",
+        "text": "Open-source Android crypto & multi-asset portfolio tracker (zero-limits Delta alternative). Auto-detects on-chain wallet inflows across 14 blockchains, imports/exports Delta CSVs, computes WAC/FIFO/LIFO in BigDecimal, and updates via Obtainium.",
+        "text_de": "Open-Source-Android-App zum Tracken von Krypto- und Multi-Asset-Portfolios (unbegrenzte Delta-Alternative). Erkennt On-Chain-Wallet-Eingänge auf 14 Blockchains automatisch, importiert/exportiert Delta-CSVs, rechnet WAC/FIFO/LIFO in BigDecimal und aktualisiert über Obtainium.",
+        "tags": [
+          "Kotlin",
+          "Jetpack Compose",
+          "Android",
+          "Room",
+          "Crypto"
+        ],
+        "featured": true
+      }
+    },
+    {
+      "kind": "project",
+      "data": {
         "name": "MatchRent",
         "url": "https://matchrent.matchrent.workers.dev",
         "text": "AI agents for tenants and landlords in Zürich. Accounts, matching, viewings and screening on a free Cloudflare stack.",

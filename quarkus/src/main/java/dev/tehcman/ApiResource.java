@@ -989,6 +989,7 @@ public class ApiResource {
             m.put("unreadMessages", countQuery(c, "SELECT COUNT(*) FROM messages WHERE from_admin = 0 AND read_at IS NULL"));
             m.put("openContacts", countQuery(c, "SELECT COUNT(*) FROM contacts WHERE handled = 0"));
             m.put("postViews", countQuery(c, "SELECT COALESCE(SUM(views), 0) FROM posts"));
+            m.put("notes", countQuery(c, "SELECT COUNT(*) FROM notes"));
             m.put("online", lobby.online());
             return m;
         }
@@ -1160,6 +1161,132 @@ public class ApiResource {
             }
             return Map.of("ok", true);
         }
+    }
+
+    // personal notes (strictly admin-only)
+    private static Map<String, Object> noteOut(ResultSet rs) throws SQLException {
+        String rawTags = rs.getString("tags");
+        List<String> tags = rawTags == null || rawTags.isBlank()
+                ? List.of()
+                : Arrays.stream(rawTags.split(",")).map(String::trim).filter(s -> !s.isEmpty()).toList();
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("id", rs.getString("id"));
+        m.put("title", rs.getString("title"));
+        m.put("body", rs.getString("body"));
+        m.put("tags", tags);
+        m.put("pinned", rs.getInt("pinned") != 0);
+        m.put("createdAt", rs.getLong("created_at"));
+        m.put("updatedAt", rs.getLong("updated_at"));
+        return m;
+    }
+
+    private record NoteFields(String title, String body, String tags, int pinned) {}
+
+    private static NoteFields noteFields(JsonNode b) {
+        String tags;
+        JsonNode tn = b.get("tags");
+        if (tn != null && tn.isArray()) {
+            List<String> ts = new ArrayList<>();
+            tn.forEach(x -> ts.add(x.asText("")));
+            tags = String.join(",", ts);
+        } else {
+            tags = tn != null && !tn.isNull() ? tn.asText("") : "";
+        }
+        if (tags.length() > 240) tags = tags.substring(0, 240);
+        String body = b.hasNonNull("body") && b.get("body").isTextual() ? b.get("body").asText() : "";
+        if (body.length() > 200_000) body = body.substring(0, 200_000);
+        int pinned = b.path("pinned").asBoolean(false) ? 1 : 0;
+        return new NoteFields(str(b, "title", 1, 200, "Title"), body, tags, pinned);
+    }
+
+    @GET @Path("/admin/notes")
+    public Map<String, Object> adminNotes(@Context HttpHeaders h) throws SQLException {
+        requireAdmin(h);
+        List<Map<String, Object>> list = new ArrayList<>();
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement("SELECT * FROM notes ORDER BY pinned DESC, updated_at DESC LIMIT 500");
+             ResultSet rs = ps.executeQuery()) {
+            while (rs.next()) list.add(noteOut(rs));
+        }
+        return Map.of("notes", list);
+    }
+
+    @GET @Path("/admin/notes/{id}")
+    public Map<String, Object> adminNoteById(@PathParam("id") String id, @Context HttpHeaders h) throws SQLException {
+        requireAdmin(h);
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement("SELECT * FROM notes WHERE id = ?")) {
+            ps.setString(1, id);
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw fail(404, "not_found", "Note not found.");
+                return Map.of("note", noteOut(rs));
+            }
+        }
+    }
+
+    @POST @Path("/admin/notes")
+    public Response createNote(String raw, @Context HttpHeaders h) throws SQLException {
+        requireAdmin(h);
+        NoteFields f = noteFields(parseBody(raw));
+        String id = uid();
+        long t = now();
+        try (Connection c = db.open()) {
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO notes (id, title, body, tags, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                ps.setString(1, id);
+                ps.setString(2, f.title());
+                ps.setString(3, f.body());
+                ps.setString(4, f.tags());
+                ps.setInt(5, f.pinned());
+                ps.setLong(6, t);
+                ps.setLong(7, t);
+                ps.executeUpdate();
+            }
+            try (PreparedStatement ps = c.prepareStatement("SELECT * FROM notes WHERE id = ?")) {
+                ps.setString(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    return Response.status(201).entity(Map.of("note", noteOut(rs))).build();
+                }
+            }
+        }
+    }
+
+    @PUT @Path("/admin/notes/{id}")
+    public Map<String, Object> updateNote(@PathParam("id") String id, String raw, @Context HttpHeaders h) throws SQLException {
+        requireAdmin(h);
+        NoteFields f = noteFields(parseBody(raw));
+        long t = now();
+        try (Connection c = db.open()) {
+            try (PreparedStatement ps = c.prepareStatement(
+                    "UPDATE notes SET title=?, body=?, tags=?, pinned=?, updated_at=? WHERE id=?")) {
+                ps.setString(1, f.title());
+                ps.setString(2, f.body());
+                ps.setString(3, f.tags());
+                ps.setInt(4, f.pinned());
+                ps.setLong(5, t);
+                ps.setString(6, id);
+                if (ps.executeUpdate() == 0) throw fail(404, "not_found", "Note not found.");
+            }
+            try (PreparedStatement ps = c.prepareStatement("SELECT * FROM notes WHERE id = ?")) {
+                ps.setString(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    rs.next();
+                    return Map.of("note", noteOut(rs));
+                }
+            }
+        }
+    }
+
+    @DELETE @Path("/admin/notes/{id}")
+    public Map<String, Object> deleteNote(@PathParam("id") String id, @Context HttpHeaders h) throws SQLException {
+        requireAdmin(h);
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement("DELETE FROM notes WHERE id = ?")) {
+            ps.setString(1, id);
+            if (ps.executeUpdate() == 0) throw fail(404, "not_found", "Note not found.");
+        }
+        return Map.of("ok", true);
     }
 
     @GET @Path("/admin/comments")

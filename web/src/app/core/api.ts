@@ -12,6 +12,7 @@ export interface PostSummary {
   tags: string[]; status: 'draft' | 'published'; publishedAt: number | null; updatedAt: number; views: number; comments?: number;
 }
 export interface Post extends PostSummary { body: string; body_de: string | null }
+export interface Note { id: string; title: string; body: string; tags: string[]; pinned: boolean; createdAt: number; updatedAt: number }
 export interface Comment {
   id: string; thread: string; parentId: string | null; name: string; verified: boolean; isAdmin: boolean; isMine: boolean;
   body: string; status: 'approved' | 'pending'; createdAt: number;
@@ -21,7 +22,7 @@ export interface Repo { name: string; description: string | null; url: string; s
 export interface Conversation { userId: string; name: string; email: string; lastBody: string; lastAt: number; unread: number }
 export interface ContactMsg { id: string; name: string; email: string; message: string; createdAt: number; handled: boolean }
 export interface AdminUser { id: string; email: string; name: string; role: Role; createdAt: number; lastSeen: number | null }
-export interface Stats { users: number; posts: number; comments: number; pending: number; unreadMessages: number; openContacts: number; postViews: number; online: number }
+export interface Stats { users: number; posts: number; comments: number; pending: number; unreadMessages: number; openContacts: number; postViews: number; notes: number; online: number }
 
 /** Thin typed wrapper over the REST API (same contract as the Quarkus twin). */
 @Injectable({ providedIn: 'root' })
@@ -61,6 +62,11 @@ export class Api {
   createPost = (p: Partial<Post>) => this.post<{ post: Post }>('/admin/posts', p);
   updatePost = (id: string, p: Partial<Post>) => this.put<{ post: Post }>('/admin/posts/' + id, p);
   deletePost = (id: string) => this.del('/admin/posts/' + id);
+  adminNotes = () => this.get<{ notes: Note[] }>('/admin/notes');
+  adminNote = (id: string) => this.get<{ note: Note }>('/admin/notes/' + id);
+  createNote = (n: { title: string; body: string; tags: string[]; pinned: boolean }) => this.post<{ note: Note }>('/admin/notes', n);
+  updateNote = (id: string, n: { title: string; body: string; tags: string[]; pinned: boolean }) => this.put<{ note: Note }>('/admin/notes/' + id, n);
+  deleteNote = (id: string) => this.del('/admin/notes/' + id);
   adminComments = (status?: 'pending') => this.get<{ comments: Comment[] }>('/admin/comments' + (status ? '?status=pending' : ''));
   approveComment = (id: string) => this.post(`/admin/comments/${id}/approve`);
   inbox = () => this.get<{ conversations: Conversation[] }>('/admin/inbox');

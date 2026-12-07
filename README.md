@@ -6,7 +6,7 @@ Personal website and CMS for Max.
 
 ## Features
 
-- **CMS (`/admin`)** — edit profile settings, CV sections (`experience`, `education`, `project`, `skill`, `language`, `cert`, `beyond`), bilingual Markdown blog posts with live preview, comment moderation, direct-message inbox, contact form inbox, users, live chat moderation, and PDF CV upload.
+- **CMS (`/admin`)** — edit profile settings, CV sections (`experience`, `education`, `project`, `skill`, `language`, `cert`, `beyond`), private admin-only Markdown **personal notes** (`/admin#notes` & `/notes` with read/edit/split preview, pinning, search, tags, `.md` import/export), bilingual Markdown blog posts with live preview, comment moderation, direct-message inbox, contact form inbox, users, live chat moderation, and PDF CV upload.
 - **Accounts & auth** — PBKDF2-SHA256 passwords, `HttpOnly`/`SameSite=Lax` session cookies, CSRF `Origin` checks, rate limits, GDPR/nDSG data export and account deletion.
 - **Comments** — threaded guestbook on `/` and per-post comments on `/blog/:slug`. Signed-in users publish immediately; guest comments queue for review.
 - **Direct messages** — private thread between each signed-in user (`/account`) and admin (`/admin#inbox`), plus a guest contact form.
@@ -26,7 +26,7 @@ Personal website and CMS for Max.
 | Live room | **Durable Object** (SQLite + WebSocket Hibernation) | Quarkus WebSockets Next |
 | Infrastructure | Wrangler (`api/wrangler.jsonc`, `pages/wrangler.jsonc`) | `docker-compose.yml`, Terraform (`infra/`) |
 
-Both backends share the exact same REST + WebSocket contract, PBKDF2 hash format, seed data, and 11-test contract suite (`api/test/api.test.mjs`).
+Both backends share the exact same REST + WebSocket contract, PBKDF2 hash format, seed data, and 12-test contract suite (`api/test/api.test.mjs`).
 
 ## Local development
 

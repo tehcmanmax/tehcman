@@ -25,7 +25,7 @@ import java.util.UUID;
  */
 @ApplicationScoped
 public class Db {
-    public static final String SCHEMA_VERSION = "1";
+    public static final String SCHEMA_VERSION = "2";
 
     private static final List<String> SCHEMA = List.of(
             """
@@ -72,7 +72,14 @@ public class Db {
             "CREATE TABLE IF NOT EXISTS page_views (path TEXT PRIMARY KEY, count INTEGER NOT NULL DEFAULT 0)",
             "CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at BIGINT NOT NULL)",
             "CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, mime TEXT NOT NULL, data BYTEA NOT NULL, updated_at BIGINT NOT NULL)",
-            "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at BIGINT NOT NULL)"
+            "CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at BIGINT NOT NULL)",
+            """
+            CREATE TABLE IF NOT EXISTS notes (
+              id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '',
+              tags TEXT NOT NULL DEFAULT '', pinned INTEGER NOT NULL DEFAULT 0,
+              created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL
+            )""",
+            "CREATE INDEX IF NOT EXISTS notes_order ON notes(pinned DESC, updated_at DESC)"
     );
 
     public record User(String id, String email, String name, String role) {}

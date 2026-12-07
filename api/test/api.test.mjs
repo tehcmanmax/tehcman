@@ -194,6 +194,59 @@ test('CMS: posts, items, settings', async () => {
   assert.ok(stats.data.users >= 2);
 });
 
+test('personal notes are strictly admin-only (CRUD + no public leak)', async () => {
+  const secretMarker = `private-note-secret-${tag}`;
+  assert.equal((await guest.get('/admin/notes')).status, 403);
+  assert.equal((await alice.get('/admin/notes')).status, 403);
+  assert.equal((await alice.post('/admin/notes', { title: 'Nope', body: 'no' })).status, 403);
+
+  const created = await admin.post('/admin/notes', {
+    title: `Stateris Note ${tag}`,
+    body: `# Summary\n\n${secretMarker}`,
+    tags: ['stateris', 'android'],
+    pinned: true,
+  });
+  assert.equal(created.status, 201, JSON.stringify(created.data));
+  const noteId = created.data.note.id;
+  assert.equal(created.data.note.pinned, true);
+  assert.deepEqual(created.data.note.tags, ['stateris', 'android']);
+
+  const list = await admin.get('/admin/notes');
+  assert.equal(list.status, 200);
+  assert.ok(list.data.notes.some((n) => n.id === noteId));
+
+  const one = await admin.get('/admin/notes/' + noteId);
+  assert.equal(one.status, 200);
+  assert.ok(one.data.note.body.includes(secretMarker));
+
+  // Regular user & guest cannot read or mutate even with exact note id
+  assert.equal((await guest.get('/admin/notes/' + noteId)).status, 403);
+  assert.equal((await alice.get('/admin/notes/' + noteId)).status, 403);
+  assert.equal((await alice.put('/admin/notes/' + noteId, { title: 'Hacked', body: '' })).status, 403);
+  assert.equal((await alice.del('/admin/notes/' + noteId)).status, 403);
+
+  // Never leaked in public endpoints or RSS
+  assert.ok(!JSON.stringify((await guest.get('/content')).data).includes(secretMarker));
+  assert.ok(!JSON.stringify((await guest.get('/posts')).data).includes(secretMarker));
+  assert.ok(!(await guest.get('/rss.xml')).data.includes(secretMarker));
+
+  const updated = await admin.put('/admin/notes/' + noteId, {
+    title: `Stateris Note Updated ${tag}`,
+    body: `Updated ${secretMarker}`,
+    tags: 'stateris, release',
+    pinned: false,
+  });
+  assert.equal(updated.status, 200);
+  assert.equal(updated.data.note.pinned, false);
+  assert.deepEqual(updated.data.note.tags, ['stateris', 'release']);
+
+  const stats = await admin.get('/admin/stats');
+  assert.ok(stats.data.notes >= 1);
+
+  assert.equal((await admin.del('/admin/notes/' + noteId)).status, 200);
+  assert.equal((await admin.get('/admin/notes/' + noteId)).status, 404);
+});
+
 test('CV upload accepts PDFs only', async () => {
   assert.equal((await admin.req('PUT', '/admin/cv', new TextEncoder().encode('not a pdf'.repeat(20)), { headers: { 'Content-Type': 'application/pdf' } })).status, 400);
   const pdf = new TextEncoder().encode('%PDF-1.4\n' + 'x'.repeat(200));

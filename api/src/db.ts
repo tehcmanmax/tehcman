@@ -2,7 +2,7 @@ import { seedItems, seedPosts, seedSettings } from './seed';
 
 // Schema. Every statement is idempotent; the Worker runs them once per isolate (cheap) so a fresh
 // D1 database needs no manual migration step. Bump SCHEMA_VERSION when adding statements.
-export const SCHEMA_VERSION = '1';
+export const SCHEMA_VERSION = '2';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -34,6 +34,10 @@ const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS rate (key TEXT PRIMARY KEY, count INTEGER NOT NULL, reset_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS files (name TEXT PRIMARY KEY, mime TEXT NOT NULL, data BLOB NOT NULL, updated_at INTEGER NOT NULL)`,
   `CREATE TABLE IF NOT EXISTS cache (key TEXT PRIMARY KEY, value TEXT NOT NULL, expires_at INTEGER NOT NULL)`,
+  `CREATE TABLE IF NOT EXISTS notes (
+     id TEXT PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL DEFAULT '', tags TEXT NOT NULL DEFAULT '',
+     pinned INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL)`,
+  `CREATE INDEX IF NOT EXISTS notes_order ON notes(pinned DESC, updated_at DESC)`,
 ];
 
 let ready: Promise<void> | null = null;
