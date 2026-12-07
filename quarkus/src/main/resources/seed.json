@@ -279,21 +279,21 @@
     {
       "kind": "language",
       "data": {
-        "name": "Italian",
-        "name_de": "Italienisch",
-        "level": 3,
-        "note": "conversational",
-        "note_de": "gesprächssicher"
+        "name": "German",
+        "name_de": "Deutsch",
+        "level": 4,
+        "note": "good",
+        "note_de": "gute Kenntnisse"
       }
     },
     {
       "kind": "language",
       "data": {
-        "name": "German",
-        "name_de": "Deutsch",
-        "level": 2,
-        "note": "learning",
-        "note_de": "am Lernen"
+        "name": "Italian",
+        "name_de": "Italienisch",
+        "level": 3,
+        "note": "conversational",
+        "note_de": "gesprächssicher"
       }
     },
     {
