@@ -96,7 +96,19 @@ import { Icon } from './icon';
               <button class="inline-flex items-center gap-1 hover:text-accent" (click)="replyTo.set(c.id)"><app-icon name="reply" [size]="13" /> {{ 'cm.reply' | t }}</button>
             }
             @if (c.isMine || session.isAdmin()) {
-              <button class="inline-flex items-center gap-1 hover:text-red-500" (click)="remove(c)"><app-icon name="trash" [size]="13" /> {{ 'cm.delete' | t }}</button>
+              <!-- Inline confirm instead of window.confirm(): native dialogs are blocked or auto-dismissed
+                   in some browsers/webviews, which silently cancelled the delete. -->
+              @if (confirmId() === c.id) {
+                <span class="inline-flex items-center gap-2" role="group" [attr.aria-label]="'cm.confirmDelete' | t">
+                  <span>{{ 'cm.confirmDelete' | t }}</span>
+                  <button class="inline-flex items-center gap-1 font-semibold text-red-500 hover:underline" [disabled]="busy()" (click)="remove(c)">
+                    <app-icon name="trash" [size]="13" /> {{ 'cm.delete' | t }}
+                  </button>
+                  <button class="hover:text-accent" (click)="confirmId.set(null)">{{ 'cm.cancel' | t }}</button>
+                </span>
+              } @else {
+                <button class="inline-flex items-center gap-1 hover:text-red-500" (click)="confirmId.set(c.id)"><app-icon name="trash" [size]="13" /> {{ 'cm.delete' | t }}</button>
+              }
             }
           </div>
         </article>
@@ -115,6 +127,8 @@ export class Comments {
   loaded = signal(false);
   busy = signal(false);
   replyTo = signal<string | null>(null);
+  /** Comment awaiting an inline "really delete?" confirmation. */
+  confirmId = signal<string | null>(null);
   text = '';
   name = '';
   website = '';
@@ -165,13 +179,16 @@ export class Comments {
   }
 
   async remove(c: Comment) {
-    if (!confirm(this.i18n.t('cm.confirmDelete'))) return;
+    this.busy.set(true);
     try {
       await this.api.deleteComment(c.id);
       this.comments.update((cs) => cs.filter((x) => x.id !== c.id && x.parentId !== c.id));
+      this.confirmId.set(null);
       this.toast.ok('cm.deleted');
     } catch (e) {
       this.toast.error(e);
+    } finally {
+      this.busy.set(false);
     }
   }
 }
