@@ -199,12 +199,6 @@ export const seedItems: Item[] = [
   { kind: 'cert', data: { name: 'Clean Code: Writing Code for Humans', year: '2023' } },
   { kind: 'cert', data: { name: 'Building and Orchestrating Containers with Docker Compose', year: '2022' } },
   { kind: 'cert', data: { name: 'Java Programming Masterclass (Udemy)', year: '2021' } },
-  // ---- beyond code ----
-  { kind: 'beyond', data: { icon: '🏋️', text: 'Gym regular', text_de: 'Stammgast im Gym' } },
-  { kind: 'beyond', data: { icon: '⏳', text: 'Productivity nerd', text_de: 'Produktivitäts-Nerd' } },
-  { kind: 'beyond', data: { icon: '🗣️', text: 'Seven languages, some better than others', text_de: 'Sieben Sprachen, manche besser als andere' } },
-  { kind: 'beyond', data: { icon: '🚚', text: 'Owned a delivery company (sp. z o.o.)', text_de: 'Inhaber einer Lieferfirma (sp. z o.o.)' } },
-  { kind: 'beyond', data: { icon: '₿', text: 'Crypto investor', text_de: 'Krypto-Investor' } },
 ];
 
 export const seedPosts = [

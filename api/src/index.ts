@@ -1,5 +1,6 @@
 import { Hono, type Context, type Next } from 'hono';
 import { getCookie, setCookie, deleteCookie } from 'hono/cookie';
+import { marked } from 'marked';
 import { ensureSchema } from './db';
 import { hashPassword, newToken, safeEqual, sha256, verifyPassword } from './auth';
 
@@ -15,13 +16,64 @@ export interface Env {
 }
 
 type User = { id: string; email: string; name: string; role: 'user' | 'admin' };
-type Vars = { user: User | null };
+type Vars = { user: User | null; userLoaded: boolean };
 type C = Context<{ Bindings: Env; Variables: Vars }>;
 
 const SESSION_DAYS = 30;
 const PRIVATE_SETTINGS = new Set(['schema_version', 'seeded']);
 const now = () => Date.now();
 const uid = () => crypto.randomUUID();
+
+function weakEtag(s: string): string {
+  let h1 = 0xdeadbeef;
+  let h2 = 0x41c6ce57;
+  for (let i = 0; i < s.length; i++) {
+    const ch = s.charCodeAt(i);
+    h1 = Math.imul(h1 ^ ch, 2654435761);
+    h2 = Math.imul(h2 ^ ch, 1597334677);
+  }
+  h1 = Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^ Math.imul(h2 ^ (h2 >>> 13), 3266489909);
+  h2 = Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^ Math.imul(h1 ^ (h1 >>> 13), 3266489909);
+  return `W/"${(h2 >>> 0).toString(36)}-${(h1 >>> 0).toString(36)}-${s.length.toString(36)}"`;
+}
+
+function etagMatches(inm: string | undefined, etag: string): boolean {
+  if (!inm || !etag) return false;
+  const norm = (v: string) => v.trim().replace(/^W\//i, '');
+  const target = norm(etag);
+  return inm.split(',').some((part) => part.trim() === '*' || norm(part) === target);
+}
+
+function edgeCache(): Cache | null {
+  try {
+    return (caches as unknown as { default?: Cache })?.default ?? null;
+  } catch {
+    return null;
+  }
+}
+
+function cacheReq(c: C, name: 'content' | 'posts'): Request {
+  return new Request(new URL(`/__edge_cache/${name}`, c.req.url).toString(), { method: 'GET' });
+}
+
+async function purgeEdge(c: C, ...names: ('content' | 'posts')[]) {
+  const cache = edgeCache();
+  if (!cache) return;
+  await Promise.all(names.map((n) => cache.delete(cacheReq(c, n)).catch(() => false)));
+}
+
+function jsonWithEtag(c: C, text: string, etag: string, cacheControl: string): Response {
+  const headers: Record<string, string> = {
+    'Cache-Control': cacheControl,
+    ETag: etag,
+    'X-Content-Type-Options': 'nosniff',
+  };
+  if (!cacheControl.includes('no-store') && etagMatches(c.req.header('If-None-Match'), etag)) {
+    return new Response(null, { status: 304, headers });
+  }
+  headers['Content-Type'] = 'application/json; charset=utf-8';
+  return new Response(text, { status: 200, headers });
+}
 
 class HttpError extends Error {
   constructor(public status: number, public code: string, message?: string) {
@@ -53,9 +105,18 @@ app.use('*', async (c, next) => {
     const self = new URL(c.req.url).origin;
     if (!origin || (origin !== self && !allowed.includes(origin))) fail(403, 'bad_origin', 'Cross-site request blocked.');
   }
-  c.set('user', await loadUser(c));
+  c.set('user', null);
+  c.set('userLoaded', false);
   await next();
 });
+
+async function getUser(c: C): Promise<User | null> {
+  if (c.get('userLoaded')) return c.get('user');
+  const u = await loadUser(c);
+  c.set('user', u);
+  c.set('userLoaded', true);
+  return u;
+}
 
 async function loadUser(c: C): Promise<User | null> {
   const token = getCookie(c, 'sid');
@@ -74,11 +135,11 @@ async function loadUser(c: C): Promise<User | null> {
 }
 
 const requireUser = async (c: C, next: Next) => {
-  if (!c.get('user')) fail(401, 'login_required', 'Log in first.');
+  if (!(await getUser(c))) fail(401, 'login_required', 'Log in first.');
   await next();
 };
 const requireAdmin = async (c: C, next: Next) => {
-  if (c.get('user')?.role !== 'admin') fail(403, 'admin_only', 'Admins only.');
+  if ((await getUser(c))?.role !== 'admin') fail(403, 'admin_only', 'Admins only.');
   await next();
 };
 
@@ -187,7 +248,7 @@ app.post('/auth/logout', async (c) => {
 });
 
 app.get('/auth/me', async (c) => {
-  const user = c.get('user');
+  const user = await getUser(c);
   if (!user) return c.json({ user: null });
   const db = c.env.DB;
   let badges: Record<string, number>;
@@ -252,6 +313,7 @@ app.delete('/account', requireUser, async (c) => {
     db.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(user.id),
     db.prepare(`DELETE FROM users WHERE id = ?`).bind(user.id),
   ]);
+  await purgeEdge(c, 'posts');
   deleteCookie(c, 'sid', { path: '/' });
   return c.json({ ok: true });
 });
@@ -260,17 +322,52 @@ app.delete('/account', requireUser, async (c) => {
 type ItemRow = { id: string; kind: string; sort: number; data: string };
 
 app.get('/content', async (c) => {
+  const bypass = !!getCookie(c, 'sid') || c.req.query('fresh') === '1' || (c.req.header('Cache-Control') ?? '').includes('no-cache');
+  const cache = !bypass ? edgeCache() : null;
+  if (cache) {
+    const hit = await cache.match(cacheReq(c, 'content')).catch(() => undefined);
+    if (hit) {
+      const etag = hit.headers.get('ETag') ?? '';
+      if (etagMatches(c.req.header('If-None-Match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: { ETag: etag, 'Cache-Control': 'public, max-age=0, must-revalidate', 'X-Content-Type-Options': 'nosniff' },
+        });
+      }
+      return new Response(hit.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...(etag ? { ETag: etag } : {}),
+          'Cache-Control': 'public, max-age=0, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+  }
   const db = c.env.DB;
   const [s, i, f] = await db.batch([
     db.prepare(`SELECT key, value FROM settings`),
-    db.prepare(`SELECT id, kind, sort, data FROM items ORDER BY kind, sort`),
-    db.prepare(`SELECT updated_at FROM files WHERE name = 'cv'`),
+    db.prepare(`SELECT id, kind, sort, data FROM items WHERE kind != 'beyond' ORDER BY kind, sort`),
+    db.prepare(`SELECT 1 FROM files WHERE name = 'cv' LIMIT 1`),
   ]);
   const settings: Record<string, string> = {};
   for (const r of s.results as { key: string; value: string }[]) if (!PRIVATE_SETTINGS.has(r.key)) settings[r.key] = r.value;
   const items = (i.results as ItemRow[]).map((r) => ({ id: r.id, kind: r.kind, sort: r.sort, data: JSON.parse(r.data) }));
-  c.header('Cache-Control', 'public, max-age=30');
-  return c.json({ settings, items, hasCv: f.results.length > 0 });
+  const text = JSON.stringify({ settings, items, hasCv: f.results.length > 0 });
+  const etag = weakEtag(text);
+  const ec = edgeCache();
+  if (ec) {
+    c.executionCtx.waitUntil(
+      ec
+        .put(
+          cacheReq(c, 'content'),
+          new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'public, max-age=60' } }),
+        )
+        .catch(() => {}),
+    );
+  }
+  return jsonWithEtag(c, text, etag, bypass ? 'no-store' : 'public, max-age=0, must-revalidate');
 });
 
 app.get('/cv', async (c) => {
@@ -281,13 +378,20 @@ app.get('/cv', async (c) => {
   });
 });
 
-// Live data from the GitHub API, cached in D1 for an hour so we stay far below GitHub's limits.
+// Live data from the GitHub API, cached in D1 for 6 hours so we stay far below GitHub's limits.
 app.get('/github', async (c) => {
-  const user = (await c.env.DB.prepare(`SELECT value FROM settings WHERE key = 'github_user'`).first<{ value: string }>())?.value;
+  const row = await c.env.DB.prepare(
+    `SELECT s.value AS gh_user, ca.value AS cached, ca.expires_at
+     FROM settings s
+     LEFT JOIN cache ca ON ca.key = 'gh:' || s.value
+     WHERE s.key = 'github_user'`,
+  ).first<{ gh_user: string; cached: string | null; expires_at: number | null }>();
+  const user = row?.gh_user;
   if (!user) return c.json({ repos: [] });
+  if (row.cached && (row.expires_at ?? 0) > now()) {
+    return jsonWithEtag(c, row.cached, weakEtag(row.cached), 'public, max-age=300, stale-while-revalidate=3600');
+  }
   const key = `gh:${user}`;
-  const hit = await c.env.DB.prepare(`SELECT value, expires_at FROM cache WHERE key = ?`).bind(key).first<{ value: string; expires_at: number }>();
-  if (hit && hit.expires_at > now()) return c.json(JSON.parse(hit.value));
   try {
     const headers: Record<string, string> = { 'User-Agent': 'tehcman-site', Accept: 'application/vnd.github+json' };
     if (c.env.GITHUB_TOKEN) headers.Authorization = `Bearer ${c.env.GITHUB_TOKEN}`;
@@ -298,12 +402,14 @@ app.get('/github', async (c) => {
       .slice(0, 8)
       .map((x) => ({ name: x.name, description: x.description, url: x.html_url, stars: x.stargazers_count, language: x.language, pushedAt: x.pushed_at }));
     const value = JSON.stringify({ repos, fetchedAt: new Date().toISOString() });
-    await c.env.DB.prepare(`INSERT INTO cache (key, value, expires_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`)
-      .bind(key, value, now() + 6 * 3600_000)
-      .run();
-    return c.json(JSON.parse(value));
+    c.executionCtx.waitUntil(
+      c.env.DB.prepare(`INSERT INTO cache (key, value, expires_at) VALUES (?, ?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value, expires_at = excluded.expires_at`)
+        .bind(key, value, now() + 6 * 3600_000)
+        .run(),
+    );
+    return jsonWithEtag(c, value, weakEtag(value), 'public, max-age=300, stale-while-revalidate=3600');
   } catch (e) {
-    if (hit) return c.json(JSON.parse(hit.value)); // stale beats nothing
+    if (row.cached) return jsonWithEtag(c, row.cached, weakEtag(row.cached), 'public, max-age=60'); // stale beats nothing
     return c.json({ repos: [], error: 'github_unavailable' });
   }
 });
@@ -331,35 +437,65 @@ const postOut = (p: PostRow, full = false) => ({
 const xmlEsc = (s: string) =>
   s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&apos;');
 
+/** Wrap in CDATA; a literal "]]>" inside is split across two sections. */
+const cdata = (s: string) => `<![CDATA[${s.replace(/]]>/g, ']]]]><![CDATA[>')}]]>`;
+/** Feed readers and importers have no base URL, so root-relative links/images must become absolute. */
+const absolutize = (html: string, origin: string) => html.replace(/(\s(?:href|src))=(["'])\/(?!\/)/g, `$1=$2${origin}/`);
+
+// Full-content RSS 2.0 feed for readers and importers (dev.to, Medium, Substack, WordPress, Feedly, ...).
+// ?lang=de serves the German version of each post, falling back to English where no translation exists.
 app.get('/rss.xml', async (c) => {
   const origin = new URL(c.req.url).origin;
-  const [nameRow, tagRow, rows] = await c.env.DB.batch([
-    c.env.DB.prepare(`SELECT value FROM settings WHERE key = 'name'`),
-    c.env.DB.prepare(`SELECT value FROM settings WHERE key = 'tagline'`),
-    c.env.DB.prepare(`SELECT slug, title, summary, published_at, updated_at FROM posts WHERE status = 'published' ORDER BY published_at DESC LIMIT 30`),
+  const de = c.req.query('lang') === 'de';
+  const [settingRows, rows] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT key, value FROM settings WHERE key IN ('name', 'tagline', 'tagline_de')`),
+    c.env.DB.prepare(
+      `SELECT slug, title, title_de, summary, summary_de, body, body_de, tags, published_at, updated_at
+       FROM posts WHERE status = 'published' ORDER BY published_at DESC LIMIT 30`,
+    ),
   ]);
-  const siteName = (nameRow.results[0] as { value: string } | undefined)?.value ?? 'Max';
-  const tagline = (tagRow.results[0] as { value: string } | undefined)?.value ?? 'Notes on building software.';
-  const items = (rows.results as { slug: string; title: string; summary: string | null; published_at: number | null; updated_at: number }[])
-    .map(
-      (p) =>
+  const s = Object.fromEntries((settingRows.results as { key: string; value: string }[]).map((r) => [r.key, r.value]));
+  const pick = (en: string | null, deText: string | null) => (de && deText) || en || '';
+  const siteName = s.name || 'Max';
+  const tagline = pick(s.tagline, s.tagline_de) || 'Notes on building software.';
+  const posts = rows.results as PostRow[];
+  const lastBuild = posts.reduce((m, p) => Math.max(m, p.updated_at, p.published_at ?? 0), 0) || now();
+  const items = posts
+    .map((p) => {
+      const link = xmlEsc(`${origin}/blog/${p.slug}`);
+      const html = absolutize(marked.parse(pick(p.body, p.body_de), { async: false, gfm: true }) as string, origin);
+      const categories = (p.tags ?? '')
+        .split(',')
+        .map((t) => t.trim())
+        .filter(Boolean)
+        .map((t) => `      <category>${xmlEsc(t)}</category>\n`)
+        .join('');
+      return (
         `    <item>\n` +
-        `      <title>${xmlEsc(p.title)}</title>\n` +
-        `      <link>${xmlEsc(`${origin}/blog/${p.slug}`)}</link>\n` +
-        `      <guid isPermaLink="true">${xmlEsc(`${origin}/blog/${p.slug}`)}</guid>\n` +
+        `      <title>${xmlEsc(pick(p.title, p.title_de))}</title>\n` +
+        `      <link>${link}</link>\n` +
+        `      <guid isPermaLink="true">${link}</guid>\n` +
         `      <pubDate>${new Date(p.published_at ?? p.updated_at).toUTCString()}</pubDate>\n` +
-        `      <description>${xmlEsc(p.summary ?? '')}</description>\n` +
-        `    </item>`,
-    )
+        `      <dc:creator>${xmlEsc(siteName)}</dc:creator>\n` +
+        categories +
+        `      <description>${xmlEsc(pick(p.summary, p.summary_de))}</description>\n` +
+        `      <content:encoded>${cdata(html)}</content:encoded>\n` +
+        `    </item>`
+      );
+    })
     .join('\n');
+  const self = `${origin}/rss.xml${de ? '?lang=de' : ''}`;
   const xml =
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom">\n` +
+    `<rss version="2.0" xmlns:atom="http://www.w3.org/2005/Atom" xmlns:content="http://purl.org/rss/1.0/modules/content/" xmlns:dc="http://purl.org/dc/elements/1.1/">\n` +
     `  <channel>\n` +
-    `    <title>${xmlEsc(siteName)} — Writing</title>\n` +
+    `    <title>${xmlEsc(siteName)} — ${de ? 'Blog' : 'Writing'}</title>\n` +
     `    <link>${xmlEsc(`${origin}/blog`)}</link>\n` +
-    `    <atom:link href="${xmlEsc(`${origin}/api/rss.xml`)}" rel="self" type="application/rss+xml" />\n` +
+    `    <atom:link href="${xmlEsc(self)}" rel="self" type="application/rss+xml" />\n` +
     `    <description>${xmlEsc(tagline)}</description>\n` +
+    `    <language>${de ? 'de' : 'en'}</language>\n` +
+    `    <lastBuildDate>${new Date(lastBuild).toUTCString()}</lastBuildDate>\n` +
+    `    <generator>tehcman</generator>\n` +
     `${items}\n` +
     `  </channel>\n` +
     `</rss>\n`;
@@ -369,32 +505,84 @@ app.get('/rss.xml', async (c) => {
 });
 
 app.get('/posts', async (c) => {
+  const bypass = !!getCookie(c, 'sid') || (c.req.header('Cache-Control') ?? '').includes('no-cache');
+  const cache = !bypass ? edgeCache() : null;
+  if (cache) {
+    const hit = await cache.match(cacheReq(c, 'posts')).catch(() => undefined);
+    if (hit) {
+      const etag = hit.headers.get('ETag') ?? '';
+      if (etagMatches(c.req.header('If-None-Match'), etag)) {
+        return new Response(null, {
+          status: 304,
+          headers: { ETag: etag, 'Cache-Control': 'public, max-age=0, must-revalidate', 'X-Content-Type-Options': 'nosniff' },
+        });
+      }
+      return new Response(hit.body, {
+        status: 200,
+        headers: {
+          'Content-Type': 'application/json; charset=utf-8',
+          ...(etag ? { ETag: etag } : {}),
+          'Cache-Control': 'public, max-age=0, must-revalidate',
+          'X-Content-Type-Options': 'nosniff',
+        },
+      });
+    }
+  }
   const rows = await c.env.DB.prepare(
-    `SELECT p.*, (SELECT COUNT(*) FROM comments cm WHERE cm.thread = 'post:' || p.slug AND cm.status = 'approved') AS comments
-     FROM posts p WHERE status = 'published' ORDER BY published_at DESC`,
+    `SELECT p.*, COALESCE(cc.n, 0) AS comments
+     FROM posts p
+     LEFT JOIN (SELECT thread, COUNT(*) n FROM comments WHERE status = 'approved' GROUP BY thread) cc
+       ON cc.thread = 'post:' || p.slug
+     WHERE p.status = 'published'
+     ORDER BY p.published_at DESC`,
   ).all<PostRow & { comments: number }>();
-  return c.json({ posts: rows.results.map((p) => ({ ...postOut(p), comments: p.comments })) });
+  const text = JSON.stringify({ posts: rows.results.map((p) => ({ ...postOut(p), comments: p.comments })) });
+  const etag = weakEtag(text);
+  const ec = edgeCache();
+  if (ec) {
+    c.executionCtx.waitUntil(
+      ec
+        .put(
+          cacheReq(c, 'posts'),
+          new Response(text, { headers: { 'Content-Type': 'application/json; charset=utf-8', ETag: etag, 'Cache-Control': 'public, max-age=60' } }),
+        )
+        .catch(() => {}),
+    );
+  }
+  return jsonWithEtag(c, text, etag, bypass ? 'no-store' : 'public, max-age=0, must-revalidate');
 });
 
 app.get('/posts/:slug', async (c) => {
   const p = await c.env.DB.prepare(`SELECT * FROM posts WHERE slug = ?`).bind(c.req.param('slug')).first<PostRow>();
-  if (!p || (p.status !== 'published' && c.get('user')?.role !== 'admin')) fail(404, 'not_found', 'Post not found.');
-  return c.json({ post: postOut(p!, true) });
+  if (!p) fail(404, 'not_found', 'Post not found.');
+  if (p!.status !== 'published') {
+    const u = await getUser(c);
+    if (u?.role !== 'admin') fail(404, 'not_found', 'Post not found.');
+    return c.json({ post: postOut(p!, true) });
+  }
+  const text = JSON.stringify({ post: postOut(p!, true) });
+  return jsonWithEtag(c, text, weakEtag(text), 'public, max-age=0, must-revalidate');
 });
 
 app.post('/posts/:slug/view', async (c) => {
   const slug = c.req.param('slug');
   // One view per visitor per post per 6 hours.
   const k = `view:${slug}:${await sha256(ip(c))}`;
-  const seen = await c.env.DB.prepare(`SELECT reset_at FROM rate WHERE key = ? AND reset_at > ?`).bind(k, now()).first();
-  if (!seen) {
-    await c.env.DB.batch([
-      c.env.DB.prepare(`UPDATE posts SET views = views + 1 WHERE slug = ? AND status = 'published'`).bind(slug),
-      c.env.DB.prepare(`INSERT INTO rate (key, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET reset_at = excluded.reset_at`).bind(k, now() + 6 * 3600_000),
+  const t = now();
+  const [seenRes, viewsRes] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT reset_at FROM rate WHERE key = ? AND reset_at > ?`).bind(k, t),
+    c.env.DB.prepare(`SELECT views FROM posts WHERE slug = ?`).bind(slug),
+  ]);
+  let views = (viewsRes.results[0] as { views: number } | undefined)?.views ?? 0;
+  if (!seenRes.results.length) {
+    const [upd] = await c.env.DB.batch([
+      c.env.DB.prepare(`UPDATE posts SET views = views + 1 WHERE slug = ? AND status = 'published' RETURNING views`).bind(slug),
+      c.env.DB.prepare(`INSERT INTO rate (key, count, reset_at) VALUES (?, 1, ?) ON CONFLICT(key) DO UPDATE SET reset_at = excluded.reset_at`).bind(k, t + 6 * 3600_000),
     ]);
+    views = (upd.results[0] as { views: number } | undefined)?.views ?? views;
+    c.executionCtx.waitUntil(purgeEdge(c, 'posts'));
   }
-  const p = await c.env.DB.prepare(`SELECT views FROM posts WHERE slug = ?`).bind(slug).first<{ views: number }>();
-  return c.json({ views: p?.views ?? 0 });
+  return c.json({ views });
 });
 
 // ---------- comments ----------
@@ -426,18 +614,22 @@ async function validThread(c: C, thread: string) {
 
 app.get('/comments', async (c) => {
   const thread = c.req.query('thread') ?? '';
-  const me = c.get('user');
-  const rows = await c.env.DB.prepare(
-    `${COMMENT_SELECT} WHERE c.thread = ? AND (c.status = 'approved' OR (c.user_id IS NOT NULL AND c.user_id = ?)) ORDER BY c.created_at ASC LIMIT 500`,
-  )
-    .bind(thread, me?.id ?? '')
-    .all<CommentRow>();
+  const me = await getUser(c);
+  const rows = me
+    ? await c.env.DB.prepare(
+        `${COMMENT_SELECT} WHERE c.thread = ? AND (c.status = 'approved' OR c.user_id = ?) ORDER BY c.created_at ASC LIMIT 500`,
+      )
+        .bind(thread, me.id)
+        .all<CommentRow>()
+    : await c.env.DB.prepare(`${COMMENT_SELECT} WHERE c.thread = ? AND c.status = 'approved' ORDER BY c.created_at ASC LIMIT 500`)
+        .bind(thread)
+        .all<CommentRow>();
   return c.json({ comments: rows.results.map((r) => commentOut(r, me)) });
 });
 
 app.post('/comments', async (c) => {
   const b = await body(c);
-  const me = c.get('user');
+  const me = await getUser(c);
   if (b.website) return c.json({ comment: null, status: 'pending' }, 201); // honeypot: pretend success
   await rateLimit(c, me ? `comment:${me.id}` : 'comment', me ? 20 : 5, 600_000);
   const thread = str(b.thread, 1, 100, 'Thread');
@@ -453,21 +645,40 @@ app.post('/comments', async (c) => {
   // Signed-in users publish instantly; guest comments wait for the moderator.
   const status = me ? 'approved' : 'pending';
   const id = uid();
+  const createdAt = now();
   await c.env.DB.prepare(
     `INSERT INTO comments (id, thread, parent_id, user_id, guest_name, body, status, created_at, ip_hash) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
   )
-    .bind(id, thread, parentId, me?.id ?? null, guestName, text, status, now(), await sha256(ip(c)))
+    .bind(id, thread, parentId, me?.id ?? null, guestName, text, status, createdAt, await sha256(ip(c)))
     .run();
-  const row = await c.env.DB.prepare(`${COMMENT_SELECT} WHERE c.id = ?`).bind(id).first<CommentRow>();
-  return c.json({ comment: commentOut(row!, me), status }, 201);
+  if (status === 'approved' && thread.startsWith('post:')) c.executionCtx.waitUntil(purgeEdge(c, 'posts'));
+  return c.json(
+    {
+      comment: {
+        id,
+        thread,
+        parentId,
+        name: me?.name ?? guestName ?? 'Guest',
+        verified: !!me,
+        isAdmin: me?.role === 'admin',
+        isMine: !!me,
+        body: text,
+        status,
+        createdAt,
+      },
+      status,
+    },
+    201,
+  );
 });
 
 app.delete('/comments/:id', requireUser, async (c) => {
   const me = c.get('user')!;
-  const r = await c.env.DB.prepare(`SELECT user_id FROM comments WHERE id = ?`).bind(c.req.param('id')).first<{ user_id: string | null }>();
+  const r = await c.env.DB.prepare(`SELECT user_id, thread FROM comments WHERE id = ?`).bind(c.req.param('id')).first<{ user_id: string | null; thread: string }>();
   if (!r) fail(404, 'not_found', 'Comment not found.');
   if (r!.user_id !== me.id && me.role !== 'admin') fail(403, 'forbidden', 'Not your comment.');
   await c.env.DB.prepare(`DELETE FROM comments WHERE id = ? OR parent_id = ?`).bind(c.req.param('id'), c.req.param('id')).run();
+  if (r!.thread.startsWith('post:')) await purgeEdge(c, 'posts');
   return c.json({ ok: true });
 });
 
@@ -514,7 +725,7 @@ app.get('/live', async (c) => {
   const origin = c.req.header('Origin');
   const allowed = c.env.ALLOWED_ORIGINS.split(',').map((s) => s.trim());
   if (origin && origin !== new URL(c.req.url).origin && !allowed.includes(origin)) fail(403, 'bad_origin');
-  const me = c.get('user');
+  const me = await getUser(c);
   const url = new URL(c.req.url);
   const headers = new Headers({ Upgrade: 'websocket' });
   if (me) {
@@ -532,18 +743,22 @@ admin.use('*', requireAdmin);
 admin.get('/stats', async (c) => {
   const db = c.env.DB;
   const q = (s: string) => db.prepare(s);
-  const r = await db.batch([
-    q(`SELECT COUNT(*) n FROM users`),
-    q(`SELECT COUNT(*) n FROM posts WHERE status = 'published'`),
-    q(`SELECT COUNT(*) n FROM comments WHERE status = 'approved'`),
-    q(`SELECT COUNT(*) n FROM comments WHERE status = 'pending'`),
-    q(`SELECT COUNT(*) n FROM messages WHERE from_admin = 0 AND read_at IS NULL`),
-    q(`SELECT COUNT(*) n FROM contacts WHERE handled = 0`),
-    q(`SELECT COALESCE(SUM(views), 0) n FROM posts`),
-    q(`SELECT COUNT(*) n FROM notes`),
+  const [r, live] = await Promise.all([
+    db.batch([
+      q(`SELECT COUNT(*) n FROM users`),
+      q(`SELECT COUNT(*) n FROM posts WHERE status = 'published'`),
+      q(`SELECT COUNT(*) n FROM comments WHERE status = 'approved'`),
+      q(`SELECT COUNT(*) n FROM comments WHERE status = 'pending'`),
+      q(`SELECT COUNT(*) n FROM messages WHERE from_admin = 0 AND read_at IS NULL`),
+      q(`SELECT COUNT(*) n FROM contacts WHERE handled = 0`),
+      q(`SELECT COALESCE(SUM(views), 0) n FROM posts`),
+      q(`SELECT COUNT(*) n FROM notes`),
+    ]),
+    lobby(c.env)
+      .fetch('https://lobby/state?brief=1')
+      .then((res) => res.json() as Promise<{ online: number }>),
   ]);
   const n = (i: number) => (r[i].results[0] as any).n as number;
-  const live = (await (await lobby(c.env).fetch('https://lobby/state')).json()) as { online: number };
   return c.json({ users: n(0), posts: n(1), comments: n(2), pending: n(3), unreadMessages: n(4), openContacts: n(5), postViews: n(6), notes: n(7), online: live.online });
 });
 
@@ -575,17 +790,19 @@ admin.post('/posts', async (c) => {
   const f = postFields(await body(c));
   const id = uid();
   const t = now();
+  let p: PostRow | null;
   try {
-    await c.env.DB.prepare(
-      `INSERT INTO posts (id, slug, title, title_de, summary, summary_de, body, body_de, tags, status, published_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+    p = await c.env.DB.prepare(
+      `INSERT INTO posts (id, slug, title, title_de, summary, summary_de, body, body_de, tags, status, published_at, updated_at)
+       VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING *`,
     )
       .bind(id, f.slug, f.title, f.title_de, f.summary, f.summary_de, f.body, f.body_de, f.tags, f.status, f.status === 'published' ? t : null, t)
-      .run();
+      .first<PostRow>();
   } catch (e: any) {
     if (String(e?.message).includes('UNIQUE')) fail(409, 'slug_taken', 'That slug is taken.');
     throw e;
   }
-  const p = await c.env.DB.prepare(`SELECT * FROM posts WHERE id = ?`).bind(id).first<PostRow>();
+  await purgeEdge(c, 'posts');
   return c.json({ post: postOut(p!, true) }, 201);
 });
 
@@ -595,19 +812,22 @@ admin.put('/posts/:id', async (c) => {
   const old = await c.env.DB.prepare(`SELECT slug, published_at FROM posts WHERE id = ?`).bind(id).first<{ slug: string; published_at: number | null }>();
   if (!old) fail(404, 'not_found', 'Post not found.');
   const t = now();
+  let p: PostRow | undefined;
   try {
-    await c.env.DB.batch([
+    const [upd] = await c.env.DB.batch([
       c.env.DB.prepare(
-        `UPDATE posts SET slug = ?, title = ?, title_de = ?, summary = ?, summary_de = ?, body = ?, body_de = ?, tags = ?, status = ?, published_at = ?, updated_at = ? WHERE id = ?`,
+        `UPDATE posts SET slug = ?, title = ?, title_de = ?, summary = ?, summary_de = ?, body = ?, body_de = ?, tags = ?, status = ?, published_at = ?, updated_at = ?
+         WHERE id = ? RETURNING *`,
       ).bind(f.slug, f.title, f.title_de, f.summary, f.summary_de, f.body, f.body_de, f.tags, f.status, old!.published_at ?? (f.status === 'published' ? t : null), t, id),
       // keep the comment thread attached if the slug changes
       c.env.DB.prepare(`UPDATE comments SET thread = ? WHERE thread = ?`).bind(`post:${f.slug}`, `post:${old!.slug}`),
     ]);
+    p = upd.results[0] as PostRow | undefined;
   } catch (e: any) {
     if (String(e?.message).includes('UNIQUE')) fail(409, 'slug_taken', 'That slug is taken.');
     throw e;
   }
-  const p = await c.env.DB.prepare(`SELECT * FROM posts WHERE id = ?`).bind(id).first<PostRow>();
+  await purgeEdge(c, 'posts');
   return c.json({ post: postOut(p!, true) });
 });
 
@@ -618,6 +838,7 @@ admin.delete('/posts/:id', async (c) => {
     c.env.DB.prepare(`DELETE FROM comments WHERE thread = ?`).bind(`post:${p!.slug}`),
     c.env.DB.prepare(`DELETE FROM posts WHERE id = ?`).bind(c.req.param('id')),
   ]);
+  await purgeEdge(c, 'posts');
   return c.json({ ok: true });
 });
 
@@ -659,12 +880,11 @@ admin.post('/notes', async (c) => {
   const f = noteFields(await body(c));
   const id = uid();
   const t = now();
-  await c.env.DB.prepare(
-    `INSERT INTO notes (id, title, body, tags, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)`,
+  const row = await c.env.DB.prepare(
+    `INSERT INTO notes (id, title, body, tags, pinned, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?) RETURNING *`,
   )
     .bind(id, f.title, f.body, f.tags, f.pinned, t, t)
-    .run();
-  const row = await c.env.DB.prepare(`SELECT * FROM notes WHERE id = ?`).bind(id).first<NoteRow>();
+    .first<NoteRow>();
   return c.json({ note: noteOut(row!) }, 201);
 });
 
@@ -672,13 +892,12 @@ admin.put('/notes/:id', async (c) => {
   const f = noteFields(await body(c));
   const id = c.req.param('id');
   const t = now();
-  const r = await c.env.DB.prepare(
-    `UPDATE notes SET title = ?, body = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ?`,
+  const row = await c.env.DB.prepare(
+    `UPDATE notes SET title = ?, body = ?, tags = ?, pinned = ?, updated_at = ? WHERE id = ? RETURNING *`,
   )
     .bind(f.title, f.body, f.tags, f.pinned, t, id)
-    .run();
-  if (!r.meta.changes) fail(404, 'not_found', 'Note not found.');
-  const row = await c.env.DB.prepare(`SELECT * FROM notes WHERE id = ?`).bind(id).first<NoteRow>();
+    .first<NoteRow>();
+  if (!row) fail(404, 'not_found', 'Note not found.');
   return c.json({ note: noteOut(row!) });
 });
 
@@ -700,6 +919,7 @@ admin.get('/comments', async (c) => {
 admin.post('/comments/:id/approve', async (c) => {
   const r = await c.env.DB.prepare(`UPDATE comments SET status = 'approved' WHERE id = ?`).bind(c.req.param('id')).run();
   if (!r.meta.changes) fail(404, 'not_found', 'Comment not found.');
+  await purgeEdge(c, 'posts');
   return c.json({ ok: true });
 });
 
@@ -719,11 +939,16 @@ admin.get('/inbox', async (c) => {
 
 admin.get('/inbox/:userId', async (c) => {
   const userId = c.req.param('userId');
-  const user = await c.env.DB.prepare(`SELECT id, name, email FROM users WHERE id = ?`).bind(userId).first();
+  const [uRes, mRes] = await c.env.DB.batch([
+    c.env.DB.prepare(`SELECT id, name, email FROM users WHERE id = ?`).bind(userId),
+    c.env.DB.prepare(`SELECT id, from_admin, body, created_at, read_at FROM messages WHERE user_id = ? ORDER BY created_at ASC`).bind(userId),
+  ]);
+  const user = uRes.results[0];
   if (!user) fail(404, 'not_found', 'User not found.');
-  const rows = await c.env.DB.prepare(`SELECT id, from_admin, body, created_at, read_at FROM messages WHERE user_id = ? ORDER BY created_at ASC`).bind(userId).all<any>();
-  await c.env.DB.prepare(`UPDATE messages SET read_at = ? WHERE user_id = ? AND from_admin = 0 AND read_at IS NULL`).bind(now(), userId).run();
-  return c.json({ user, messages: rows.results.map((m) => ({ id: m.id, fromAdmin: !!m.from_admin, body: m.body, createdAt: m.created_at, readAt: m.read_at })) });
+  c.executionCtx.waitUntil(
+    c.env.DB.prepare(`UPDATE messages SET read_at = ? WHERE user_id = ? AND from_admin = 0 AND read_at IS NULL`).bind(now(), userId).run(),
+  );
+  return c.json({ user, messages: (mRes.results as any[]).map((m) => ({ id: m.id, fromAdmin: !!m.from_admin, body: m.body, createdAt: m.created_at, readAt: m.read_at })) });
 });
 
 admin.post('/inbox/:userId', async (c) => {
@@ -767,6 +992,7 @@ admin.delete('/users/:id', async (c) => {
     db.prepare(`DELETE FROM sessions WHERE user_id = ?`).bind(id),
     db.prepare(`DELETE FROM users WHERE id = ? AND role != 'admin'`).bind(id),
   ]);
+  await purgeEdge(c, 'posts');
   return c.json({ ok: true });
 });
 
@@ -779,10 +1005,11 @@ admin.put('/settings', async (c) => {
       c.env.DB.prepare(`INSERT INTO settings (key, value) VALUES (?, ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(k, String(v ?? '').slice(0, 20_000)),
     );
   if (stmts.length) await c.env.DB.batch(stmts);
+  await purgeEdge(c, 'content');
   return c.json({ ok: true, updated: stmts.length });
 });
 
-const KINDS = new Set(['experience', 'education', 'project', 'skill', 'language', 'cert', 'beyond']);
+const KINDS = new Set(['experience', 'education', 'project', 'skill', 'language', 'cert']);
 admin.post('/items', async (c) => {
   const b = await body(c);
   if (!KINDS.has(b.kind)) fail(400, 'invalid', 'Unknown kind.');
@@ -790,9 +1017,16 @@ admin.post('/items', async (c) => {
   const data = JSON.stringify(b.data);
   if (data.length > 20_000) fail(400, 'invalid', 'Item too large.');
   const id = uid();
-  const sort = Number.isFinite(b.sort) ? b.sort : ((await c.env.DB.prepare(`SELECT COALESCE(MAX(sort), 0) + 1 s FROM items`).first<{ s: number }>())?.s ?? 0);
-  await c.env.DB.prepare(`INSERT INTO items (id, kind, sort, data) VALUES (?, ?, ?, ?)`).bind(id, b.kind, sort, data).run();
-  return c.json({ item: { id, kind: b.kind, sort, data: b.data } }, 201);
+  const explicitSort = Number.isFinite(b.sort) ? b.sort : null;
+  const row = await c.env.DB.prepare(
+    `INSERT INTO items (id, kind, sort, data)
+     VALUES (?, ?, COALESCE(?, (SELECT COALESCE(MAX(sort), 0) + 1 FROM items)), ?)
+     RETURNING sort`,
+  )
+    .bind(id, b.kind, explicitSort, data)
+    .first<{ sort: number }>();
+  await purgeEdge(c, 'content');
+  return c.json({ item: { id, kind: b.kind, sort: row?.sort ?? 0, data: b.data } }, 201);
 });
 admin.put('/items/:id', async (c) => {
   const b = await body(c);
@@ -803,10 +1037,12 @@ admin.put('/items/:id', async (c) => {
     .bind(data, Number.isFinite(b.sort) ? b.sort : null, c.req.param('id'))
     .run();
   if (!r.meta.changes) fail(404, 'not_found', 'Item not found.');
+  await purgeEdge(c, 'content');
   return c.json({ ok: true });
 });
 admin.delete('/items/:id', async (c) => {
   await c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(c.req.param('id')).run();
+  await purgeEdge(c, 'content');
   return c.json({ ok: true });
 });
 
@@ -819,10 +1055,12 @@ admin.put('/cv', async (c) => {
   await c.env.DB.prepare(`INSERT INTO files (name, mime, data, updated_at) VALUES ('cv', 'application/pdf', ?, ?) ON CONFLICT(name) DO UPDATE SET data = excluded.data, updated_at = excluded.updated_at`)
     .bind(new Uint8Array(buf), now())
     .run();
+  await purgeEdge(c, 'content');
   return c.json({ ok: true });
 });
 admin.delete('/cv', async (c) => {
   await c.env.DB.prepare(`DELETE FROM files WHERE name = 'cv'`).run();
+  await purgeEdge(c, 'content');
   return c.json({ ok: true });
 });
 

@@ -62,6 +62,12 @@ test('health and public content', async () => {
   assert.equal(rss.status, 200);
   assert.ok(rss.headers.get('content-type')?.includes('rss+xml'));
   assert.ok(rss.data.includes('<rss version="2.0"') && rss.data.includes(p.data.posts[0].slug));
+  // Full content so other apps can import whole posts, not just teasers
+  assert.ok(rss.data.includes('<content:encoded><![CDATA[<'), 'feed carries rendered post HTML');
+  assert.ok(rss.data.includes('<language>en</language>'));
+  const rssDe = await guest.get('/rss.xml?lang=de');
+  assert.equal(rssDe.status, 200);
+  assert.ok(rssDe.data.includes('<language>de</language>') && rssDe.data.includes('rss.xml?lang=de'));
 });
 
 test('cross-site writes are blocked', async () => {
@@ -180,8 +186,12 @@ test('CMS: posts, items, settings', async () => {
   const it = await admin.post('/admin/items', { kind: 'cert', data: { name: `Cert ${tag}`, year: '2026' } });
   assert.equal(it.status, 201);
   assert.equal((await admin.put('/admin/items/' + it.data.item.id, { data: { name: `Cert ${tag}!`, year: '2026' } })).status, 200);
-  assert.ok((await guest.get('/content')).data.items.some((i) => i.data.name === `Cert ${tag}!`));
+  const afterUpd = await guest.get('/content');
+  assert.ok(afterUpd.data.items.some((i) => i.data.name === `Cert ${tag}!`));
+  assert.ok(!afterUpd.headers.get('cache-control')?.includes('max-age=30'), 'content should not stay stale for 30s');
   assert.equal((await admin.del('/admin/items/' + it.data.item.id)).status, 200);
+  assert.ok(!(await guest.get('/content')).data.items.some((i) => i.id === it.data.item.id), 'deleted item gone immediately');
+  assert.equal((await admin.post('/admin/items', { kind: 'beyond', data: {} })).status, 400);
   assert.equal((await admin.post('/admin/items', { kind: 'virus', data: {} })).status, 400);
 
   const before = (await guest.get('/content')).data.settings.location;

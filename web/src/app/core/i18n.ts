@@ -35,7 +35,6 @@ const EN = {
   'sec.skills': 'Skills',
   'sec.languages': 'Languages',
   'sec.certs': 'Certificates',
-  'sec.beyond': 'Beyond code',
   'sec.contact': 'Contact',
   'sec.guestbook': 'Guestbook',
   'sec.guestbook.sub': 'Say hi. Signed-in comments appear right away.',
@@ -50,6 +49,9 @@ const EN = {
   'blog.title': 'Writing',
   'blog.sub': 'Notes on building software. Short on purpose.',
   'blog.min': 'min read',
+  'blog.rss': 'RSS feed',
+  'blog.rss.copy': 'Copy feed URL',
+  'blog.rss.hint': 'Follow in any reader, or import posts into dev.to, Medium, Substack or WordPress.',
   'contact.sub': 'Have a role, a project or a question? Write here, or log in and message me directly.',
   'contact.name': 'Name',
   'contact.email': 'Email',
@@ -184,7 +186,6 @@ const DE: Partial<Record<keyof typeof EN, string>> = {
   'sec.skills': 'Fähigkeiten',
   'sec.languages': 'Sprachen',
   'sec.certs': 'Zertifikate',
-  'sec.beyond': 'Abseits des Codes',
   'sec.contact': 'Kontakt',
   'sec.guestbook': 'Gästebuch',
   'sec.guestbook.sub': 'Sag Hallo. Kommentare angemeldeter Nutzer erscheinen sofort.',
@@ -199,6 +200,9 @@ const DE: Partial<Record<keyof typeof EN, string>> = {
   'blog.title': 'Blog',
   'blog.sub': 'Notizen übers Software-Bauen. Absichtlich kurz.',
   'blog.min': 'Min. Lesezeit',
+  'blog.rss': 'RSS-Feed',
+  'blog.rss.copy': 'Feed-URL kopieren',
+  'blog.rss.hint': 'In jedem Reader folgen oder Beiträge in dev.to, Medium, Substack oder WordPress importieren.',
   'contact.sub': 'Eine Stelle, ein Projekt oder eine Frage? Schreib hier oder melde dich an und schreib mir direkt.',
   'contact.name': 'Name',
   'contact.email': 'E-Mail',
@@ -321,6 +325,9 @@ export class I18n {
     if (params) for (const [k, v] of Object.entries(params)) s = s.replace(`{${k}}`, String(v));
     return s;
   }
+
+  /** RSS feed path for the current language (German feed falls back to English per post). */
+  readonly feed = computed(() => (this.lang() === 'de' ? '/rss.xml?lang=de' : '/rss.xml'));
 
   /** Pick the localized field of a CMS object: loc(item, 'text') → item.text_de in German, falling back to item.text. */
   loc(obj: any, field: string): string {

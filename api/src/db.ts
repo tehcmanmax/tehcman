@@ -2,7 +2,7 @@ import { seedItems, seedPosts, seedSettings } from './seed';
 
 // Schema. Every statement is idempotent; the Worker runs them once per isolate (cheap) so a fresh
 // D1 database needs no manual migration step. Bump SCHEMA_VERSION when adding statements.
-export const SCHEMA_VERSION = '2';
+export const SCHEMA_VERSION = '3';
 
 const SCHEMA = [
   `CREATE TABLE IF NOT EXISTS users (
@@ -62,10 +62,10 @@ async function migrate(db: D1Database) {
   await db.prepare(`PRAGMA foreign_keys = ON`).run();
   const seeded = await db.prepare(`SELECT value FROM settings WHERE key = 'seeded'`).first();
   if (!seeded) await seed(db);
-  await db
-    .prepare(`INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`)
-    .bind(SCHEMA_VERSION)
-    .run();
+  await db.batch([
+    db.prepare(`DELETE FROM items WHERE kind = 'beyond'`),
+    db.prepare(`INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT(key) DO UPDATE SET value = excluded.value`).bind(SCHEMA_VERSION),
+  ]);
 }
 
 async function seed(db: D1Database) {

@@ -1,12 +1,9 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, effect, inject, input, signal } from '@angular/core';
+import { ChangeDetectionStrategy, Component, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
 import { FormsModule } from '@angular/forms';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
-import { Title } from '@angular/platform-browser';
-import { Api, Message, Post, PostSummary, errCode } from '../core/api';
+import { Api, Message, PostSummary, errCode } from '../core/api';
 import { I18n, TPipe } from '../core/i18n';
-import { MdPipe, RouterLinks, readingMinutes } from '../core/markdown';
 import { Session, Site, Toast } from '../core/stores';
-import { Comments } from '../ui/comments';
 import { Footer } from '../ui/chrome';
 import { Icon } from '../ui/icon';
 
@@ -19,6 +16,15 @@ import { Icon } from '../ui/icon';
     <main id="content" class="mx-auto max-w-3xl px-6 py-14 sm:py-20">
       <h1 class="text-4xl font-extrabold tracking-tight text-ink">{{ 'blog.title' | t }}</h1>
       <p class="mt-3 text-lg">{{ 'blog.sub' | t }}</p>
+      <div class="mt-5 flex flex-wrap items-center gap-2">
+        <a [href]="i18n.feed()" class="btn-ghost !px-3 !py-1.5 text-sm" type="application/rss+xml">
+          <app-icon name="rss" [size]="15" /> {{ 'blog.rss' | t }}
+        </a>
+        <button type="button" class="btn-ghost !px-3 !py-1.5 text-sm" (click)="copyFeed()">
+          <app-icon [name]="copied() ? 'check' : 'copy'" [size]="15" /> {{ 'blog.rss.copy' | t }}
+        </button>
+      </div>
+      <p class="mt-2 text-sm text-ink-mute">{{ 'blog.rss.hint' | t }}</p>
       <div class="mt-8 flex flex-wrap gap-2">
         <button class="chip" [class.!bg-accent]="!tag()" [class.!text-bg]="!tag()" (click)="tag.set(null)">#all</button>
         @for (t of tags(); track t) {
@@ -53,88 +59,31 @@ import { Icon } from '../ui/icon';
   `,
 })
 export class Blog implements OnInit {
-  private api = inject(Api);
+  private site = inject(Site);
   i18n = inject(I18n);
-  posts = signal<PostSummary[]>([]);
-  loaded = signal(false);
+  posts = signal<PostSummary[]>(this.site.posts() ?? []);
+  loaded = signal(this.site.posts() !== null);
   tag = signal<string | null>(null);
   tags = computed(() => [...new Set(this.posts().flatMap((p) => p.tags))]);
   shown = computed(() => (this.tag() ? this.posts().filter((p) => p.tags.includes(this.tag()!)) : this.posts()));
-  ngOnInit() {
-    this.api
-      .posts()
-      .then((r) => this.posts.set(r.posts))
-      .finally(() => this.loaded.set(true));
+  private toast = inject(Toast);
+  copied = signal(false);
+  async copyFeed() {
+    const url = location.origin + this.i18n.feed();
+    try {
+      await navigator.clipboard.writeText(url);
+      this.copied.set(true);
+      this.toast.ok('misc.copy');
+      window.setTimeout(() => this.copied.set(false), 2000);
+    } catch {
+      this.toast.raw('info', url);
+    }
   }
-}
-
-// ------------------------------------------------------------------ single post
-@Component({
-  selector: 'app-post',
-  imports: [RouterLink, TPipe, MdPipe, RouterLinks, Icon, Comments, Footer],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <main id="content" class="mx-auto max-w-3xl px-6 py-14 sm:py-20">
-      <a routerLink="/blog" class="inline-flex items-center gap-1.5 text-sm font-semibold text-ink hover:text-accent">
-        <app-icon name="arrow-left" [size]="15" /> {{ 'blog.back' | t }}
-      </a>
-      @if (post(); as p) {
-        <article class="mt-8">
-          @if (p.status === 'draft') {
-            <p class="chip mb-3 !bg-amber-500/15 !text-amber-600">draft</p>
-          }
-          <h1 class="text-3xl font-extrabold tracking-tight text-ink sm:text-4xl">{{ i18n.loc(p, 'title') }}</h1>
-          <p class="mt-4 flex flex-wrap items-center gap-4 text-sm text-ink-mute">
-            <time>{{ i18n.date(p.publishedAt ?? p.updatedAt) }}</time>
-            <span class="inline-flex items-center gap-1"><app-icon name="clock" [size]="14" /> {{ minutes() }} {{ 'blog.min' | t }}</span>
-            <span class="inline-flex items-center gap-1"><app-icon name="eye" [size]="14" /> {{ views() ?? p.views }} {{ 'blog.views' | t }}</span>
-          </p>
-          <div class="prose-site mt-10 text-[1.05rem]" routerLinks [innerHTML]="i18n.loc(p, 'body') | md"></div>
-          @if (p.tags.length) {
-            <p class="mt-8 flex flex-wrap gap-2">
-              @for (t of p.tags; track t) {
-                <span class="chip">#{{ t }}</span>
-              }
-            </p>
-          }
-        </article>
-        <section class="mt-16 border-t border-line pt-10" aria-label="Comments">
-          <h2 class="section-title mb-6">{{ 'cm.title' | t }}</h2>
-          <app-comments [thread]="'post:' + p.slug" />
-        </section>
-      } @else if (missing()) {
-        <p class="mt-10">{{ 'nf.text' | t }}</p>
-      } @else {
-        <p class="mt-10 text-ink-mute">{{ 'misc.loading' | t }}</p>
-      }
-      <app-footer />
-    </main>
-  `,
-})
-export class PostPage {
-  slug = input.required<string>();
-  private api = inject(Api);
-  private title = inject(Title);
-  i18n = inject(I18n);
-  post = signal<Post | null>(null);
-  views = signal<number | null>(null);
-  missing = signal(false);
-  minutes = computed(() => readingMinutes(this.i18n.loc(this.post(), 'body')));
-
-  constructor() {
-    effect(() => {
-      const slug = this.slug();
-      this.post.set(null);
-      this.missing.set(false);
-      this.api
-        .postBySlug(slug)
-        .then((r) => {
-          this.post.set(r.post);
-          this.title.setTitle(`${r.post.title} — Max`);
-          if (r.post.status === 'published') this.api.view(slug).then((v) => this.views.set(v.views)).catch(() => {});
-        })
-        .catch(() => this.missing.set(true));
-    });
+  ngOnInit() {
+    this.site
+      .loadPosts()
+      .then((posts) => this.posts.set(posts))
+      .finally(() => this.loaded.set(true));
   }
 }
 
@@ -415,7 +364,7 @@ type Version = { v: string; year: string; stack: string; text: string; text_de: 
               <div class="mt-5 grid gap-3 sm:grid-cols-2">
                 @for (s of v.shots; track s) {
                   <button class="group overflow-hidden rounded-xl border border-line" (click)="zoom.set(s)">
-                    <img [src]="s" loading="lazy" alt="Screenshot of tehcman.com {{ v.v }}" class="aspect-[4/3] w-full object-cover object-top transition duration-500 group-hover:scale-105" />
+                    <img [src]="s" loading="lazy" decoding="async" alt="Screenshot of tehcman.com {{ v.v }}" class="aspect-[4/3] w-full object-cover object-top transition duration-500 group-hover:scale-105" />
                   </button>
                 }
               </div>

@@ -1,9 +1,8 @@
 import { ChangeDetectionStrategy, Component, NgZone, OnDestroy, OnInit, computed, inject, signal } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { RouterLink } from '@angular/router';
 import { Api, PostSummary, Repo } from '../core/api';
 import { I18n, Key, TPipe } from '../core/i18n';
-import { MdPipe, RouterLinks } from '../core/markdown';
+import { RouterLinks, SimpleMdPipe } from '../core/simple-md';
 import { Session, Site, Toast } from '../core/stores';
 import { AccountLink, Controls, Footer, Socials } from '../ui/chrome';
 import { Comments } from '../ui/comments';
@@ -21,7 +20,7 @@ const SECTIONS: { id: string; key: Key }[] = [
 
 @Component({
   selector: 'app-home',
-  imports: [FormsModule, RouterLink, TPipe, MdPipe, RouterLinks, Icon, Logo, Controls, Socials, AccountLink, Footer, Comments],
+  imports: [RouterLink, TPipe, SimpleMdPipe, RouterLinks, Icon, Logo, Controls, Socials, AccountLink, Footer, Comments],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <div class="relative z-10 mx-auto min-h-screen max-w-screen-xl px-6 py-12 sm:px-12 md:py-16 lg:px-24 lg:py-0">
@@ -86,31 +85,21 @@ const SECTIONS: { id: string; key: Key }[] = [
           <!-- about -->
           <section id="about" class="mb-20 scroll-mt-16 lg:mb-32 lg:scroll-mt-24" aria-label="About">
             <h2 class="section-title sticky-head">{{ 'sec.about' | t }}</h2>
-            <div class="prose-site" routerLinks [innerHTML]="i18n.loc(s(), 'about') | md"></div>
-            <div class="mt-8 grid gap-6 sm:grid-cols-2">
-              <div>
-                <h3 class="mb-3 text-sm font-semibold text-ink">{{ 'sec.languages' | t }}</h3>
-                <ul class="space-y-1.5 text-sm">
-                  @for (l of languages(); track l.id) {
-                    <li class="flex items-center justify-between gap-3">
-                      <span>{{ i18n.loc(l.data, 'name') }} <span class="text-ink-mute">· {{ i18n.loc(l.data, 'note') }}</span></span>
-                      <span class="flex gap-1" [attr.aria-label]="l.data.level + ' / 5'">
-                        @for (d of [1, 2, 3, 4, 5]; track d) {
-                          <span class="h-1.5 w-3 rounded-full" [class]="d <= l.data.level ? 'bg-accent' : 'bg-line'"></span>
-                        }
-                      </span>
-                    </li>
-                  }
-                </ul>
-              </div>
-              <div>
-                <h3 class="mb-3 text-sm font-semibold text-ink">{{ 'sec.beyond' | t }}</h3>
-                <ul class="space-y-1.5 text-sm">
-                  @for (b of beyond(); track b.id) {
-                    <li><span class="mr-2" aria-hidden="true">{{ b.data.icon }}</span>{{ i18n.loc(b.data, 'text') }}</li>
-                  }
-                </ul>
-              </div>
+            <div class="prose-site" routerLinks [innerHTML]="i18n.loc(s(), 'about') | simpleMd"></div>
+            <div class="mt-8">
+              <h3 class="mb-3 text-sm font-semibold text-ink">{{ 'sec.languages' | t }}</h3>
+              <ul class="grid gap-x-6 gap-y-1.5 text-sm sm:grid-cols-2">
+                @for (l of languages(); track l.id) {
+                  <li class="flex items-center justify-between gap-3">
+                    <span>{{ i18n.loc(l.data, 'name') }} <span class="text-ink-mute">· {{ i18n.loc(l.data, 'note') }}</span></span>
+                    <span class="flex gap-1" [attr.aria-label]="l.data.level + ' / 5'">
+                      @for (d of [1, 2, 3, 4, 5]; track d) {
+                        <span class="h-1.5 w-3 rounded-full" [class]="d <= l.data.level ? 'bg-accent' : 'bg-line'"></span>
+                      }
+                    </span>
+                  </li>
+                }
+              </ul>
             </div>
           </section>
 
@@ -296,22 +285,22 @@ const SECTIONS: { id: string; key: Key }[] = [
           <section id="contact" class="mb-20 scroll-mt-16 lg:mb-32 lg:scroll-mt-24" aria-label="Contact">
             <h2 class="section-title sticky-head">{{ 'sec.contact' | t }}</h2>
             <p class="mb-6">{{ 'contact.sub' | t }}</p>
-            <form class="card space-y-4 p-5" (ngSubmit)="sendContact()">
+            <form class="card space-y-4 p-5" (submit)="sendContact($event)">
               <div class="grid gap-4 sm:grid-cols-2">
                 <label class="block">
                   <span class="label">{{ 'contact.name' | t }}</span>
-                  <input class="field" name="cname" [(ngModel)]="contact.name" required maxlength="60" autocomplete="name" />
+                  <input class="field" name="cname" [value]="contact.name" (input)="contact.name = $any($event.target).value" required maxlength="60" autocomplete="name" />
                 </label>
                 <label class="block">
                   <span class="label">{{ 'contact.email' | t }}</span>
-                  <input class="field" name="cemail" type="email" [(ngModel)]="contact.email" required maxlength="120" autocomplete="email" />
+                  <input class="field" name="cemail" type="email" [value]="contact.email" (input)="contact.email = $any($event.target).value" required maxlength="120" autocomplete="email" />
                 </label>
               </div>
               <label class="block">
                 <span class="label">{{ 'contact.message' | t }}</span>
-                <textarea class="field min-h-32" name="cmsg" [(ngModel)]="contact.message" required maxlength="4000"></textarea>
+                <textarea class="field min-h-32" name="cmsg" [value]="contact.message" (input)="contact.message = $any($event.target).value" required maxlength="4000"></textarea>
               </label>
-              <input class="hidden" name="website" tabindex="-1" autocomplete="off" [(ngModel)]="contact.website" aria-hidden="true" />
+              <input class="hidden" name="website" tabindex="-1" autocomplete="off" [value]="contact.website" (input)="contact.website = $any($event.target).value" aria-hidden="true" />
               <div class="flex flex-wrap items-center gap-3">
                 <button class="btn" [disabled]="sending()"><app-icon name="send" [size]="15" /> {{ 'contact.send' | t }}</button>
                 <a [routerLink]="session.user() ? '/account' : '/login'" [queryParams]="session.user() ? {} : { next: '/account' }" class="btn-ghost">
@@ -325,7 +314,11 @@ const SECTIONS: { id: string; key: Key }[] = [
           <section id="guestbook" class="mb-16 scroll-mt-16 lg:scroll-mt-24" aria-label="Guestbook">
             <h2 class="section-title sticky-head">{{ 'sec.guestbook' | t }}</h2>
             <p class="mb-6 text-sm">{{ 'sec.guestbook.sub' | t }}</p>
-            <app-comments thread="home" />
+            @defer (on viewport) {
+              <app-comments thread="home" />
+            } @placeholder {
+              <p class="text-sm text-ink-mute">{{ 'misc.loading' | t }}</p>
+            }
           </section>
 
           <app-footer />
@@ -336,6 +329,7 @@ const SECTIONS: { id: string; key: Key }[] = [
     <!-- "you can scroll" cue: fades out after the first scroll -->
     <button
       class="scroll-cue card fixed bottom-6 left-1/2 z-30 flex -translate-x-1/2 items-center gap-2 rounded-full !bg-surface/90 px-3.5 py-2 text-[11px] font-semibold uppercase tracking-widest text-ink-soft shadow-lg backdrop-blur transition-opacity duration-500 hover:border-accent hover:text-accent"
+      [class.scrolled]="scrolled()"
       [class.opacity-0]="scrolled()"
       [class.pointer-events-none]="scrolled()"
       (click)="nudge()"
@@ -426,6 +420,10 @@ const SECTIONS: { id: string; key: Key }[] = [
     .scroll-cue {
       animation: bob 2.4s ease-in-out infinite;
     }
+    .scroll-cue.scrolled,
+    .scroll-cue.scrolled .wheel {
+      animation: none;
+    }
     @keyframes wheel {
       0% {
         transform: translateY(0);
@@ -459,9 +457,9 @@ export class Home implements OnInit, OnDestroy {
   active = signal('about');
   scrolled = signal(false);
   sending = signal(false);
-  repos = signal<Repo[]>([]);
-  reposLoaded = signal(false);
-  posts = signal<PostSummary[]>([]);
+  repos = signal<Repo[]>(this.site.repos() ?? []);
+  reposLoaded = signal(this.site.repos() !== null);
+  posts = signal<PostSummary[]>(this.site.posts()?.slice(0, 3) ?? []);
   contact = { name: '', email: '', message: '', website: '' };
 
   experience = computed(() => this.site.items('experience'));
@@ -470,16 +468,22 @@ export class Home implements OnInit, OnDestroy {
   skills = computed(() => this.site.items('skill'));
   languages = computed(() => this.site.items('language'));
   certs = computed(() => this.site.items('cert'));
-  beyond = computed(() => this.site.items('beyond'));
 
   private observer?: IntersectionObserver;
+  private obsTimer?: number;
 
   ngOnInit() {
-    this.loadRepos();
-    this.api.posts().then((r) => this.posts.set(r.posts.slice(0, 3))).catch(() => {});
+    this.site
+      .loadRepos()
+      .then((list) => this.repos.set(list))
+      .finally(() => this.reposLoaded.set(true));
+    this.site
+      .loadPosts()
+      .then((list) => this.posts.set(list.slice(0, 3)))
+      .catch(() => {});
     this.zone.runOutsideAngular(() => window.addEventListener('scroll', this.onScroll, { passive: true }));
     // Highlight the nav entry of the section in view.
-    setTimeout(() => {
+    this.obsTimer = window.setTimeout(() => {
       this.observer = new IntersectionObserver(
         (entries) => {
           for (const e of entries) if (e.isIntersecting) this.zone.run(() => this.active.set(e.target.id));
@@ -494,34 +498,9 @@ export class Home implements OnInit, OnDestroy {
   }
 
   ngOnDestroy() {
+    clearTimeout(this.obsTimer);
     window.removeEventListener('scroll', this.onScroll);
     this.observer?.disconnect();
-  }
-
-  private async loadRepos() {
-    try {
-      const r = await this.api.github();
-      if (r.repos.length) {
-        this.repos.set(r.repos);
-        return;
-      }
-      // Fallback if the edge IP hits GitHub's unauthenticated rate limit: query directly from the browser.
-      const user = this.s()['github_user'] || 'tehcmanmax';
-      const gh = await fetch(`https://api.github.com/users/${encodeURIComponent(user)}/repos?sort=pushed&per_page=30`, {
-        headers: { Accept: 'application/vnd.github+json' },
-      });
-      if (gh.ok) {
-        const list = ((await gh.json()) as any[])
-          .filter((x) => !x.fork && !x.archived)
-          .slice(0, 8)
-          .map((x) => ({ name: x.name, description: x.description, url: x.html_url, stars: x.stargazers_count, language: x.language, pushedAt: x.pushed_at }));
-        this.repos.set(list);
-      }
-    } catch {
-      /* GitHub feed is optional */
-    } finally {
-      this.reposLoaded.set(true);
-    }
   }
 
   private onScroll = () => {
@@ -549,14 +528,18 @@ export class Home implements OnInit, OnDestroy {
       .join('');
   toTs = (iso: string) => new Date(iso).getTime();
 
-  async sendContact() {
+  async sendContact(e: Event) {
+    e.preventDefault();
+    const form = e.target as HTMLFormElement;
+    if (!form.reportValidity()) return;
     this.sending.set(true);
     try {
       await this.api.contact(this.contact);
       this.toast.ok('contact.sent');
       this.contact = { name: '', email: '', message: '', website: '' };
-    } catch (e) {
-      this.toast.error(e);
+      form.reset();
+    } catch (err) {
+      this.toast.error(err);
     } finally {
       this.sending.set(false);
     }

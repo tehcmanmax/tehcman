@@ -1,8 +1,8 @@
-import { Directive, ElementRef, HostListener, Pipe, PipeTransform, inject } from '@angular/core';
+import { Pipe, PipeTransform, inject } from '@angular/core';
 import { DomSanitizer, SafeHtml } from '@angular/platform-browser';
-import { Router } from '@angular/router';
 import { marked } from 'marked';
 import DOMPurify from 'dompurify';
+export { RouterLinks } from './simple-md';
 
 marked.setOptions({ gfm: true, breaks: false });
 
@@ -28,23 +28,6 @@ export class MdPipe implements PipeTransform {
   transform(src: string | null | undefined): SafeHtml {
     // Already sanitized by DOMPurify; tell Angular not to strip it again.
     return this.s.bypassSecurityTrustHtml(renderMarkdown(src));
-  }
-}
-
-/** Internal links inside rendered markdown navigate with the router instead of reloading the page. */
-@Directive({ selector: '[routerLinks]' })
-export class RouterLinks {
-  private router = inject(Router);
-  private el = inject(ElementRef<HTMLElement>);
-  @HostListener('click', ['$event'])
-  onClick(e: MouseEvent) {
-    const a = (e.target as HTMLElement).closest('a');
-    if (!a || !this.el.nativeElement.contains(a) || e.metaKey || e.ctrlKey || e.shiftKey || a.target === '_blank') return;
-    const href = a.getAttribute('href') ?? '';
-    if (href.startsWith('/') && !href.startsWith('//') && !href.startsWith('/api/')) {
-      e.preventDefault();
-      this.router.navigateByUrl(href);
-    }
   }
 }
 

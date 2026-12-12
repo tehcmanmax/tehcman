@@ -80,6 +80,7 @@ export class Lobby extends DurableObject {
       return Response.json({ ok: true });
     }
     if (url.pathname === '/state') {
+      if (url.searchParams.get('brief') === '1') return Response.json({ online: this.peers().length });
       return Response.json({ online: this.peers().length, history: (await this.ctx.storage.get<ChatMsg[]>('history')) ?? [] });
     }
     if (req.headers.get('Upgrade') !== 'websocket') return new Response('Expected websocket', { status: 426 });

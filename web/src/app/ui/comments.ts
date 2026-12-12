@@ -140,10 +140,16 @@ export class Comments {
     return m;
   });
 
+  private lastLoadedKey = '';
+
   constructor() {
     effect(() => {
-      this.session.user(); // reload when login state changes (shows own pending/approved)
-      this.load(this.thread());
+      const uid = this.session.user()?.id ?? '';
+      const thread = this.thread();
+      const key = `${thread}|${uid}`;
+      if (key === this.lastLoadedKey) return;
+      this.lastLoadedKey = key;
+      this.load(thread);
     });
   }
 

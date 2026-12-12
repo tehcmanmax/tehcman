@@ -15,8 +15,9 @@
   <meta property="og:image" content="https://tehcman.pages.dev/og.png">
   <meta name="twitter:card" content="summary_large_image">
   <link rel="icon" type="image/svg+xml" href="favicon.svg">
-  <link rel="alternate" type="application/rss+xml" title="tehcman blog" href="/api/rss.xml">
-  <script src="boot.js"></script>
+  <link rel="alternate" type="application/rss+xml" title="tehcman blog" href="/rss.xml">
+  <link rel="alternate" type="application/rss+xml" title="tehcman blog (Deutsch)" hreflang="de" href="/rss.xml?lang=de">
+  <script>(function(){try{var t=localStorage.getItem('theme');document.documentElement.classList.toggle('dark',t?t==='dark':!matchMedia('(prefers-color-scheme: light)').matches);document.documentElement.lang=localStorage.getItem('lang')||((navigator.language||'').toLowerCase().indexOf('de')===0?'de':'en');}catch(e){document.documentElement.classList.add('dark');}var f=function(u){return fetch(u,{credentials:'same-origin'}).then(function(r){return r.ok?r.json():null;}).catch(function(){return null;});};var p=location.pathname;window.__boot={content:f('/api/content')};if(p==='/'){window.__boot.posts=f('/api/posts');window.__boot.github=f('/api/github');}else if(p==='/blog'){window.__boot.posts=f('/api/posts');}})();</script>
 </head>
 <body>
   <app-root>

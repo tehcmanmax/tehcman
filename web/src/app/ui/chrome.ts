@@ -207,7 +207,7 @@ export class Donate {
         <a routerLink="/time-machine" class="inline-flex items-center gap-1.5 hover:text-accent"><app-icon name="clock_rewind" [size]="16" /> {{ 'footer.time' | t }}</a>
         <a routerLink="/blog" class="hover:text-accent">{{ 'nav.blog' | t }}</a>
         <a routerLink="/privacy" class="hover:text-accent">{{ 'footer.privacy' | t }}</a>
-        <a href="/api/rss.xml" class="hover:text-accent">RSS</a>
+        <a [href]="i18n.feed()" class="inline-flex items-center gap-1.5 hover:text-accent"><app-icon name="rss" [size]="15" /> RSS</a>
       </div>
       <p class="max-w-md leading-relaxed">{{ 'footer.built' | t }}</p>
       <p class="font-mono text-xs">
@@ -219,6 +219,7 @@ export class Donate {
 })
 export class Footer {
   site = inject(Site);
+  i18n = inject(I18n);
 }
 
 /** Log in / account link with unread badge. */

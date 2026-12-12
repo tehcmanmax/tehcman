@@ -1,5 +1,4 @@
 import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
-import { FormsModule } from '@angular/forms';
 import { Api } from '../core/api';
 import { TPipe } from '../core/i18n';
 import { Live } from '../core/live';
@@ -10,7 +9,7 @@ const finePointer = () => window.matchMedia('(pointer: fine)').matches && !windo
 
 /**
  * Custom cursor (dot + trailing ring that swells over links) and the soft spotlight that follows it.
- * Runs outside Angular change detection: pure DOM writes on animation frames.
+ * Runs outside Angular change detection with an on-demand RAF loop that sleeps at 0% CPU when idle.
  */
 @Component({
   selector: 'app-cursor',
@@ -39,6 +38,7 @@ const finePointer = () => window.matchMedia('(pointer: fine)').matches && !windo
       z-index: 9999;
       border-radius: 9999px;
       opacity: 0;
+      will-change: transform;
       transition: opacity 0.2s;
     }
     .dot {
@@ -52,23 +52,18 @@ const finePointer = () => window.matchMedia('(pointer: fine)').matches && !windo
       height: 34px;
       margin: -17px 0 0 -17px;
       border: 1.5px solid var(--accent);
+      scale: 1;
       transition:
         opacity 0.2s,
-        width 0.2s,
-        height 0.2s,
-        margin 0.2s,
+        scale 0.2s,
         background 0.2s;
     }
     .ring.hover {
-      width: 54px;
-      height: 54px;
-      margin: -27px 0 0 -27px;
+      scale: 1.58;
       background: var(--accent-soft);
     }
     .ring.down {
-      width: 24px;
-      height: 24px;
-      margin: -12px 0 0 -12px;
+      scale: 0.7;
     }
   `,
 })
@@ -84,8 +79,11 @@ export class Cursor implements OnInit, OnDestroy {
   private y = -100;
   private rx = -100;
   private ry = -100;
+  private spotDirty = false;
   private raf = 0;
   private visible = false;
+  private docWidth = Math.max(1, document.documentElement.scrollWidth || window.innerWidth);
+  private lastTarget: EventTarget | null = null;
 
   constructor() {
     effect(() => document.documentElement.classList.toggle('custom-cursor', this.on()));
@@ -94,10 +92,10 @@ export class Cursor implements OnInit, OnDestroy {
   ngOnInit() {
     this.zone.runOutsideAngular(() => {
       window.addEventListener('pointermove', this.move, { passive: true });
-      window.addEventListener('pointerdown', this.down);
-      window.addEventListener('pointerup', this.up);
+      window.addEventListener('pointerdown', this.down, { passive: true });
+      window.addEventListener('pointerup', this.up, { passive: true });
+      window.addEventListener('resize', this.onResize, { passive: true });
       document.addEventListener('pointerleave', this.leave);
-      this.raf = requestAnimationFrame(this.tick);
     });
   }
 
@@ -105,33 +103,45 @@ export class Cursor implements OnInit, OnDestroy {
     window.removeEventListener('pointermove', this.move);
     window.removeEventListener('pointerdown', this.down);
     window.removeEventListener('pointerup', this.up);
+    window.removeEventListener('resize', this.onResize);
     document.removeEventListener('pointerleave', this.leave);
     cancelAnimationFrame(this.raf);
     document.documentElement.classList.remove('custom-cursor');
+  }
+
+  private onResize = () => {
+    this.docWidth = Math.max(1, document.documentElement.scrollWidth || window.innerWidth);
+  };
+
+  private schedule() {
+    if (!this.raf) this.raf = requestAnimationFrame(this.tick);
   }
 
   private move = (e: PointerEvent) => {
     if (e.pointerType !== 'mouse') return;
     this.x = e.clientX;
     this.y = e.clientY;
-    const s = this.spot()?.nativeElement;
-    s?.style.setProperty('--mx', `${e.clientX}px`);
-    s?.style.setProperty('--my', `${e.clientY}px`);
-    this.live.cursor(e.pageX / document.documentElement.scrollWidth, e.pageY);
+    this.spotDirty = true;
+    this.live.cursor(e.pageX / this.docWidth, e.pageY);
     if (!this.visible) {
       this.visible = true;
       this.rx = this.x;
       this.ry = this.y;
       this.setOpacity('1');
     }
-    const t = e.target as HTMLElement;
-    const interactive = !!t.closest?.('a, button, [role=button], label, select, summary, .cursor-hover');
-    this.ring()?.nativeElement.classList.toggle('hover', interactive);
+    if (e.target !== this.lastTarget) {
+      this.lastTarget = e.target;
+      const t = e.target as HTMLElement | null;
+      const interactive = !!t?.closest?.('a, button, [role=button], label, select, summary, .cursor-hover');
+      this.ring()?.nativeElement.classList.toggle('hover', interactive);
+    }
+    this.schedule();
   };
   private down = () => this.ring()?.nativeElement.classList.add('down');
   private up = () => this.ring()?.nativeElement.classList.remove('down');
   private leave = () => {
     this.visible = false;
+    this.lastTarget = null;
     this.setOpacity('0');
   };
   private setOpacity(o: string) {
@@ -142,13 +152,31 @@ export class Cursor implements OnInit, OnDestroy {
   }
 
   private tick = () => {
-    this.rx += (this.x - this.rx) * 0.2;
-    this.ry += (this.y - this.ry) * 0.2;
+    this.raf = 0;
+    if (this.spotDirty) {
+      this.spotDirty = false;
+      const s = this.spot()?.nativeElement;
+      if (s) {
+        s.style.setProperty('--mx', `${this.x}px`);
+        s.style.setProperty('--my', `${this.y}px`);
+      }
+    }
     const d = this.dot()?.nativeElement;
     const r = this.ring()?.nativeElement;
+    if (!d && !r) return;
+    const dx = this.x - this.rx;
+    const dy = this.y - this.ry;
+    const settling = Math.abs(dx) > 0.15 || Math.abs(dy) > 0.15;
+    if (settling) {
+      this.rx += dx * 0.22;
+      this.ry += dy * 0.22;
+    } else {
+      this.rx = this.x;
+      this.ry = this.y;
+    }
     if (d) d.style.transform = `translate3d(${this.x}px, ${this.y}px, 0)`;
     if (r) r.style.transform = `translate3d(${this.rx}px, ${this.ry}px, 0)`;
-    this.raf = requestAnimationFrame(this.tick);
+    if (settling && this.visible) this.schedule();
   };
 }
 
@@ -174,11 +202,15 @@ export class Cursor implements OnInit, OnDestroy {
   `,
 })
 export class LiveCursors implements OnInit, OnDestroy {
+  private zone = inject(NgZone);
   live = inject(Live);
   width = signal(document.documentElement.scrollWidth);
-  private onResize = () => this.width.set(document.documentElement.scrollWidth);
+  private onResize = () => {
+    const w = document.documentElement.scrollWidth;
+    if (w !== this.width()) this.zone.run(() => this.width.set(w));
+  };
   ngOnInit() {
-    window.addEventListener('resize', this.onResize);
+    this.zone.runOutsideAngular(() => window.addEventListener('resize', this.onResize, { passive: true }));
   }
   ngOnDestroy() {
     window.removeEventListener('resize', this.onResize);
@@ -188,7 +220,7 @@ export class LiveCursors implements OnInit, OnDestroy {
 /** Floating "N online" pill that opens the public chat. */
 @Component({
   selector: 'app-live-chat',
-  imports: [FormsModule, TPipe, Icon],
+  imports: [TPipe, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     @if (live.connected()) {
@@ -225,12 +257,12 @@ export class LiveCursors implements OnInit, OnDestroy {
                 <li class="py-8 text-center text-ink-mute">{{ 'live.empty' | t }}</li>
               }
             </ol>
-            <form class="flex flex-col gap-2 border-t border-line p-3" (ngSubmit)="say()">
+            <form class="flex flex-col gap-2 border-t border-line p-3" (submit)="say($event)">
               @if (!live.me()?.auth) {
                 <input
                   class="field !py-1.5 text-xs"
                   name="nick"
-                  [ngModel]="live.me()?.name"
+                  [value]="live.me()?.name ?? ''"
                   (change)="rename($event)"
                   maxlength="24"
                   [attr.aria-label]="'live.name' | t"
@@ -238,8 +270,16 @@ export class LiveCursors implements OnInit, OnDestroy {
                 />
               }
               <div class="flex gap-2">
-                <input class="field" name="text" [(ngModel)]="text" maxlength="280" autocomplete="off" [placeholder]="'live.placeholder' | t" />
-                <button class="btn !px-3" [disabled]="!text.trim()" aria-label="Send"><app-icon name="send" [size]="16" /></button>
+                <input
+                  class="field"
+                  name="text"
+                  [value]="text()"
+                  (input)="text.set($any($event.target).value)"
+                  maxlength="280"
+                  autocomplete="off"
+                  [placeholder]="'live.placeholder' | t"
+                />
+                <button class="btn !px-3" [disabled]="!text().trim()" aria-label="Send"><app-icon name="send" [size]="16" /></button>
               </div>
             </form>
           </section>
@@ -268,7 +308,7 @@ export class LiveChat {
   session = inject(Session);
   private api = inject(Api);
   open = signal(false);
-  text = '';
+  text = signal('');
   private list = viewChild<ElementRef<HTMLElement>>('list');
 
   constructor() {
@@ -284,11 +324,12 @@ export class LiveChat {
     this.live.chatOpen = this.open();
     if (this.open()) this.live.unread.set(0);
   }
-  say() {
-    const t = this.text.trim();
+  say(e: Event) {
+    e.preventDefault();
+    const t = this.text().trim();
     if (!t) return;
     this.live.say(t);
-    this.text = '';
+    this.text.set('');
   }
   rename(e: Event) {
     const v = (e.target as HTMLInputElement).value.trim();
