@@ -4,6 +4,7 @@ import { Router, RouterLink } from '@angular/router';
 import { AdminUser, Api, Comment, ContactMsg, Conversation, Item, Message, Note, Post, Stats } from '../core/api';
 import { I18n } from '../core/i18n';
 import { MdPipe } from '../core/markdown';
+import { FULL_EDGE, Photo, THUMB_EDGE, photoUrl, shrinkImage } from '../core/photos';
 import { Session, Site, Toast } from '../core/stores';
 import { Icon } from '../ui/icon';
 
@@ -447,6 +448,44 @@ const SETTING_FIELDS: { key: string; label: string; long?: boolean }[] = [
             </form>
           </section>
 
+          <section class="card mb-8 p-5">
+            <div class="mb-4 flex flex-wrap items-start gap-3">
+              <div class="mr-auto max-w-xl">
+                <h2 class="font-bold text-ink">Photos</h2>
+                <p class="mt-1 text-xs leading-relaxed text-ink-mute">
+                  Shown in “Away from the keyboard” on the home page, in sort order. Images are resized in your browser
+                  (max {{ fullEdge }} px) and their EXIF/GPS data is stripped before upload.
+                </p>
+              </div>
+              <label class="btn cursor-pointer" [class.pointer-events-none]="!!uploading()" [class.opacity-60]="!!uploading()">
+                <app-icon name="upload" [size]="15" /> {{ uploading() || 'Add photos' }}
+                <input type="file" accept="image/jpeg,image/png,image/webp,image/heic,image/heif,image/avif" multiple class="hidden" (change)="addPhotos($event)" />
+              </label>
+            </div>
+            <ul class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+              @for (p of photos(); track p.id) {
+                <li class="rounded-xl border border-line p-3">
+                  <img [src]="thumbUrl(p)" class="mb-3 aspect-[4/3] w-full rounded-lg bg-bg object-cover" [alt]="p.data.place || 'Photo'" loading="lazy" />
+                  <div class="grid grid-cols-2 gap-2">
+                    <input class="field !py-1.5 text-sm" placeholder="Place (EN)" aria-label="Place (EN)" [(ngModel)]="pd(p).place" [name]="'pl' + p.id" />
+                    <input class="field !py-1.5 text-sm" placeholder="Place (DE)" aria-label="Place (DE)" [(ngModel)]="pd(p).place_de" [name]="'pld' + p.id" />
+                    <input class="field !py-1.5 text-sm" placeholder="When, e.g. Aug 2025" aria-label="Date" [(ngModel)]="pd(p).date" [name]="'dt' + p.id" />
+                    <input class="field !py-1.5 text-sm" type="number" aria-label="Sort" title="Sort" [(ngModel)]="pd(p).sort" [name]="'so' + p.id" />
+                    <textarea class="field col-span-2 !py-1.5 text-sm" rows="2" placeholder="Caption (EN)" aria-label="Caption (EN)" [(ngModel)]="pd(p).caption" [name]="'ca' + p.id"></textarea>
+                    <textarea class="field col-span-2 !py-1.5 text-sm" rows="2" placeholder="Caption (DE)" aria-label="Caption (DE)" [(ngModel)]="pd(p).caption_de" [name]="'cad' + p.id"></textarea>
+                  </div>
+                  <div class="mt-2 flex items-center gap-2">
+                    <button class="btn !py-1" (click)="savePhoto(p)"><app-icon name="check" [size]="14" /> Save</button>
+                    <a [href]="fullUrl(p)" target="_blank" class="btn-ghost !py-1 text-xs">Open</a>
+                    <button class="icon-btn ml-auto hover:!text-red-500" (click)="removeItem(p)" aria-label="Delete photo"><app-icon name="trash" [size]="15" /></button>
+                  </div>
+                </li>
+              } @empty {
+                <li class="text-sm text-ink-mute">No photos yet. Add a few from travels or things you love doing.</li>
+              }
+            </ul>
+          </section>
+
           <section class="card p-5">
             <div class="mb-4 flex flex-wrap items-center gap-2">
               <h2 class="mr-auto font-bold text-ink">Sections</h2>
@@ -578,6 +617,10 @@ export class Admin implements OnInit {
   kind = signal('experience');
   kindItems = computed(() => this.site.items(this.kind()));
   drafts: Record<string, { json: string; sort: number }> = {};
+  photos = computed(() => this.site.items<Photo>('photo'));
+  photoDrafts: Record<string, { place: string; place_de: string; date: string; caption: string; caption_de: string; sort: number }> = {};
+  uploading = signal('');
+  fullEdge = FULL_EDGE;
 
   ngOnInit() {
     const t = (location.hash.slice(1) || 'overview') as Tab;
@@ -907,6 +950,7 @@ export class Admin implements OnInit {
       next[it.id] = { json: JSON.stringify(it.data, null, 2), sort: it.sort };
     }
     this.drafts = next;
+    this.photoDrafts = {};
   }
   async loadContent() {
     await this.site.load(true);
@@ -969,6 +1013,62 @@ export class Admin implements OnInit {
       this.toast.raw('success', 'Entry deleted');
     } catch (e) {
       if (prevDraft) this.drafts[it.id] = prevDraft;
+      this.site.replace(prev);
+      this.toast.error(e);
+    }
+  }
+
+  // gallery photos
+  thumbUrl = (p: Item<Photo>) => photoUrl(p.id, p.data, true);
+  fullUrl = (p: Item<Photo>) => photoUrl(p.id, p.data);
+  pd(p: Item<Photo>) {
+    const d = p.data;
+    return (this.photoDrafts[p.id] ??= {
+      place: d.place ?? '', place_de: d.place_de ?? '', date: d.date ?? '',
+      caption: d.caption ?? '', caption_de: d.caption_de ?? '', sort: p.sort,
+    });
+  }
+  async addPhotos(e: Event) {
+    const input = e.target as HTMLInputElement;
+    const files = [...(input.files ?? [])];
+    input.value = '';
+    let done = 0;
+    for (const [n, file] of files.entries()) {
+      this.uploading.set(`Uploading ${n + 1} / ${files.length}…`);
+      let id: string | null = null;
+      try {
+        const full = await shrinkImage(file, FULL_EDGE, 0.84, 1_450_000);
+        const thumb = await shrinkImage(file, THUMB_EDGE, 0.8, 380_000);
+        const data: Photo = {
+          place: '', place_de: '', caption: '', caption_de: '',
+          date: new Date(file.lastModified || Date.now()).toLocaleDateString('en-GB', { month: 'short', year: 'numeric' }),
+          w: full.w, h: full.h, v: Date.now(),
+        };
+        const r = await this.api.addItem('photo', data);
+        id = r.item.id;
+        await this.api.uploadPhoto(id, full.blob);
+        await this.api.uploadPhoto(id, thumb.blob, true);
+        this.site.upsertItem(r.item);
+        done++;
+      } catch (err) {
+        if (id) await this.api.deleteItem(id).catch(() => {});
+        this.toast.raw('error', `${file.name}: ${(err as any)?.error?.message ?? (err as Error)?.message ?? 'upload failed'}`);
+      }
+    }
+    this.uploading.set('');
+    if (done) this.toast.raw('success', done === 1 ? 'Photo added. Give it a place and caption.' : `${done} photos added. Give them a place and caption.`);
+  }
+  async savePhoto(p: Item<Photo>) {
+    const d = this.pd(p);
+    const parsedSort = Number(d.sort);
+    const sort = Number.isFinite(parsedSort) ? parsedSort : p.sort;
+    const data: Photo = { ...p.data, place: d.place.trim(), place_de: d.place_de.trim(), date: d.date.trim(), caption: d.caption.trim(), caption_de: d.caption_de.trim() };
+    const prev = this.site.content();
+    this.site.upsertItem({ ...p, data, sort });
+    try {
+      await this.api.saveItem(p.id, data, sort);
+      this.toast.raw('success', 'Photo saved');
+    } catch (e) {
       this.site.replace(prev);
       this.toast.error(e);
     }

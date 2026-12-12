@@ -69,7 +69,7 @@ import static dev.tehcman.ApiException.fail;
 public class ApiResource {
     private static final int SESSION_DAYS = 30;
     private static final Set<String> PRIVATE_SETTINGS = Set.of("schema_version", "seeded");
-    private static final Set<String> KINDS = Set.of("experience", "education", "project", "skill", "language", "cert");
+    private static final Set<String> KINDS = Set.of("experience", "education", "project", "skill", "language", "cert", "photo");
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
     private static final Pattern POST_THREAD = Pattern.compile("^post:([a-z0-9-]{1,80})$");
@@ -602,6 +602,22 @@ public class ApiResource {
                     .header("Content-Disposition", "inline; filename=\"Max-CV.pdf\"")
                     .header("Cache-Control", "public, max-age=300")
                     .build();
+        }
+    }
+
+    /** Gallery image; URLs carry ?v=<upload time>, so versioned URLs can be cached forever. */
+    @GET @Path("/photos/{id}")
+    @Produces(MediaType.WILDCARD)
+    public Response getPhoto(@PathParam("id") String id, @QueryParam("s") String size, @QueryParam("v") String v) throws SQLException {
+        try (Connection c = db.open();
+             PreparedStatement ps = c.prepareStatement("SELECT mime, data FROM files WHERE name = ?")) {
+            ps.setString(1, photoFile(id, "t".equals(size)));
+            try (ResultSet rs = ps.executeQuery()) {
+                if (!rs.next()) throw fail(404, "not_found", "No such photo.");
+                return Response.ok(rs.getBytes("data"), rs.getString("mime"))
+                        .header("Cache-Control", v != null && !v.isEmpty() ? "public, max-age=31536000, immutable" : "public, max-age=300")
+                        .build();
+            }
         }
     }
 
@@ -1625,10 +1641,61 @@ public class ApiResource {
     @DELETE @Path("/admin/items/{id}")
     public Map<String, Object> deleteItem(@PathParam("id") String id, @Context HttpHeaders h) throws SQLException {
         requireAdmin(h);
-        try (Connection c = db.open();
-             PreparedStatement ps = c.prepareStatement("DELETE FROM items WHERE id = ?")) {
-            ps.setString(1, id);
-            ps.executeUpdate();
+        try (Connection c = db.open()) {
+            try (PreparedStatement ps = c.prepareStatement("DELETE FROM items WHERE id = ?")) {
+                ps.setString(1, id);
+                ps.executeUpdate();
+            }
+            // Photo items own two image files; drop them with the item.
+            try (PreparedStatement ps = c.prepareStatement("DELETE FROM files WHERE name IN (?, ?)")) {
+                ps.setString(1, photoFile(id, false));
+                ps.setString(2, photoFile(id, true));
+                ps.executeUpdate();
+            }
+        }
+        return Map.of("ok", true);
+    }
+
+    // Gallery photos: metadata is a `photo` item, the image bytes live in `files`.
+    private static final int PHOTO_FULL_MAX = 1_500_000;
+    private static final int PHOTO_THUMB_MAX = 400_000;
+
+    private static String photoFile(String id, boolean thumb) {
+        return "photo:" + id + (thumb ? ":t" : "");
+    }
+
+    private static String imageMime(byte[] b) {
+        if (b.length < 12) return null;
+        if ((b[0] & 0xff) == 0xff && (b[1] & 0xff) == 0xd8 && (b[2] & 0xff) == 0xff) return "image/jpeg";
+        if ((b[0] & 0xff) == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G') return "image/png";
+        if ("RIFF".equals(new String(b, 0, 4, StandardCharsets.US_ASCII)) && "WEBP".equals(new String(b, 8, 4, StandardCharsets.US_ASCII))) return "image/webp";
+        return null;
+    }
+
+    @PUT @Path("/admin/photos/{id}")
+    @Consumes(MediaType.WILDCARD)
+    public Map<String, Object> uploadPhoto(@PathParam("id") String id, @QueryParam("s") String size, byte[] buf, @Context HttpHeaders h) throws SQLException {
+        requireAdmin(h);
+        boolean thumb = "t".equals(size);
+        int max = thumb ? PHOTO_THUMB_MAX : PHOTO_FULL_MAX;
+        if (buf == null || buf.length < 100 || buf.length > max) throw fail(400, "invalid", "Image must be under " + (max / 1000) + " KB.");
+        String mime = imageMime(buf);
+        if (mime == null) throw fail(400, "invalid", "Only JPEG, PNG or WebP images.");
+        try (Connection c = db.open()) {
+            try (PreparedStatement ps = c.prepareStatement("SELECT 1 FROM items WHERE id = ? AND kind = 'photo'")) {
+                ps.setString(1, id);
+                try (ResultSet rs = ps.executeQuery()) {
+                    if (!rs.next()) throw fail(404, "not_found", "Photo not found.");
+                }
+            }
+            try (PreparedStatement ps = c.prepareStatement(
+                    "INSERT INTO files (name, mime, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT (name) DO UPDATE SET mime = EXCLUDED.mime, data = EXCLUDED.data, updated_at = EXCLUDED.updated_at")) {
+                ps.setString(1, photoFile(id, thumb));
+                ps.setString(2, mime);
+                ps.setBytes(3, buf);
+                ps.setLong(4, now());
+                ps.executeUpdate();
+            }
         }
         return Map.of("ok", true);
     }

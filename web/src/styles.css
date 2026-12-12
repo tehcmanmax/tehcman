@@ -461,6 +461,62 @@ app-topbar { display:block; position:sticky; top:0; z-index:45; }
 app-blog article { border-top:1px solid var(--line); padding-top:28px }
 app-blog h1, app-post h1, app-privacy h1, app-time-machine h1 { letter-spacing:-.06em; font-size:clamp(37px,4vw,60px); font-weight:665; line-height:1.1 }
 
+/* Life: personal photo strip + viewer */
+.life { border-top:1px solid var(--line); padding-block:64px }
+.life .section-head { align-items:flex-end; margin-bottom:28px }
+.life-sub { margin-top:10px; font-size:15px; line-height:1.6; letter-spacing:-.012em; max-width:46ch }
+.life-arrows { display:flex; gap:10px; flex:none }
+.life-arrows button { width:44px; height:44px; display:grid; place-items:center; border-radius:50%; border:1px solid var(--control-border); color:var(--ink); transition:border-color .22s, color .22s, transform .22s, opacity .22s }
+.life-arrows button:not(:disabled):hover { border-color:var(--sun); color:var(--accent); transform:translateY(-2px) }
+.life-arrows button:disabled { opacity:.35 }
+/* Full-bleed strip: scrolls to the viewport edges while the first photo lines up with the column.
+   --bleed-l/r are measured in JS (percentages would resolve against the strip itself). */
+.life-strip {
+  --h: clamp(250px, 27vw, 380px);
+  display:flex; gap:18px; overflow-x:auto; overscroll-behavior-x:contain;
+  scroll-snap-type:x mandatory; scroll-padding-inline:var(--bleed-l, 0px) var(--bleed-r, 0px); scrollbar-width:none;
+  margin-inline:calc(-1 * var(--bleed-l, 0px)) calc(-1 * var(--bleed-r, 0px)); padding:4px var(--bleed-r, 0px) 6px var(--bleed-l, 0px);
+}
+.life-strip::-webkit-scrollbar { display:none }
+.life-card { flex:none; scroll-snap-align:start; width:calc(var(--h) * var(--ratio)) }
+.life-card button { display:block; width:100%; height:var(--h); overflow:hidden; border-radius:20px; border:1px solid var(--line); background:var(--surface); cursor:zoom-in }
+.life-card img { width:100%; height:100%; object-fit:cover; transition:transform .6s cubic-bezier(.2,.7,.2,1), filter var(--scene-fade); user-select:none }
+.life-card button:hover img, .life-card button:focus-visible img { transform:scale(1.035) }
+.dark .life-card img { filter:brightness(.93) }
+.life-meta { display:flex; justify-content:space-between; align-items:baseline; gap:12px; margin-top:12px; padding-inline:2px; font-size:15px }
+.life-meta span { color:var(--ink); font-weight:560; letter-spacing:-.02em; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
+.life-meta time { flex:none; font-family:var(--font-mono); font-size:12px; color:var(--ink-mute) }
+.on-air .life-card button { border-color:#4c3267; box-shadow:0 0 22px #ff41961c }
+.on-air .life-card img { filter:saturate(1.1) hue-rotate(-8deg) }
+
+html:has(.lightbox[open]) { overflow:hidden }
+.lightbox { position:fixed; inset:0; width:100vw; height:100dvh; max-width:none; max-height:none; margin:0; padding:0; border:0; background:rgb(8 12 16 / 94%); color:#f3f1ea; overflow:hidden }
+.lightbox[open] { display:grid; grid-template-rows:auto minmax(0,1fr) auto; animation:lightbox-in .28s ease-out }
+.lightbox::backdrop { background:transparent; backdrop-filter:blur(6px) }
+@keyframes lightbox-in { from { opacity:0 } }
+.lightbox-bar { display:flex; justify-content:space-between; align-items:center; padding:14px clamp(14px,3vw,28px); font-size:13px; color:#c9cdd0 }
+.lightbox-stage { position:relative; display:grid; grid-template:minmax(0,1fr) / minmax(0,1fr); place-items:center; padding:0 clamp(12px,7vw,96px); touch-action:pan-y; min-height:0; overflow:hidden }
+.lightbox-stage img { max-width:100%; max-height:100%; width:auto; height:auto; object-fit:contain; border-radius:12px; background-size:cover; background-position:center; box-shadow:0 30px 80px #0008; animation:photo-in .35s cubic-bezier(.2,.7,.2,1); user-select:none }
+@keyframes photo-in { from { opacity:0; transform:scale(.985) } }
+.lightbox-btn { width:44px; height:44px; display:grid; place-items:center; border-radius:50%; color:#f3f1ea; background:rgb(255 255 255 / 8%); border:1px solid rgb(255 255 255 / 14%); transition:background .2s, border-color .2s }
+.lightbox-btn:hover { background:rgb(255 255 255 / 16%); border-color:var(--sun) }
+.lightbox-prev, .lightbox-next { position:absolute; top:50%; translate:0 -50% }
+.lightbox-prev { left:clamp(10px,2vw,28px) }
+.lightbox-next { right:clamp(10px,2vw,28px) }
+.lightbox-caption { padding:16px clamp(16px,7vw,96px) max(22px, env(safe-area-inset-bottom)); text-align:center; font-size:15px; line-height:1.55; color:#c9cdd0; max-width:780px; margin-inline:auto }
+.lightbox-caption strong { color:#fff; font-weight:600; letter-spacing:-.02em }
+.lightbox-caption time { margin-left:10px; font-family:var(--font-mono); font-size:12px; color:#9aa3a8 }
+.lightbox-caption p + p { margin-top:4px }
+@media (max-width:760px) {
+  .life { padding-block:44px }
+  .life-arrows { display:none }
+  .life-strip { --h: min(62vw, 300px); gap:12px }
+  .life-card button { border-radius:16px }
+  .life-meta { font-size:14px; margin-top:10px }
+  .lightbox-prev, .lightbox-next { display:none }
+  .lightbox-stage { padding-inline:10px }
+}
+
 /* Composited rain stays behind content. A 360px translation repeats one tile. */
 .hero-body, .portfolio, router-outlet + :not(app-home) main { position:relative; z-index:3 }
 .rain {

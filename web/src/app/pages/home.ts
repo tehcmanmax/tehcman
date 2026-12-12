@@ -6,11 +6,12 @@ import { RouterLinks, SimpleMdPipe } from '../core/simple-md';
 import { Session, Site, Toast } from '../core/stores';
 import { Footer, Socials } from '../ui/chrome';
 import { Comments } from '../ui/comments';
+import { Gallery } from '../ui/gallery';
 import { Icon } from '../ui/icon';
 
 @Component({
   selector: 'app-home',
-  imports: [RouterLink, TPipe, SimpleMdPipe, RouterLinks, Icon, Socials, Footer, Comments],
+  imports: [RouterLink, TPipe, SimpleMdPipe, RouterLinks, Icon, Socials, Footer, Comments, Gallery],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <main id="content">
@@ -122,6 +123,9 @@ import { Icon } from '../ui/icon';
               </ul>
             </div>
           </section>
+
+          <!-- life: personal photos -->
+          <app-gallery />
 
           <!-- experience + education -->
           <section id="experience" class="chapter" aria-label="Experience">

@@ -1,6 +1,6 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
-import { I18n, TPipe } from '../core/i18n';
+import { I18n, Key, TPipe } from '../core/i18n';
 import { Music } from '../core/music';
 import { Prefs, Session, Shell, Site, Theme, Toast } from '../core/stores';
 import { Icon } from './icon';
@@ -205,7 +205,7 @@ export class AccountLink {
           <app-logo />tehcman
         </a>
         <nav class="wide-nav" [attr.aria-label]="'nav.home' | t">
-          @for (section of sections; track section) {
+          @for (section of sections(); track section.id) {
             <a routerLink="/" [fragment]="section.id">{{ section.label | t }}</a>
           }
           <a routerLink="/blog">{{ 'nav.blog' | t }}</a>
@@ -234,7 +234,7 @@ export class AccountLink {
         </div>
         <div #menu id="site-menu" popover="auto" (click)="closeLink($event, menu)">
           <nav class="compact-nav">
-            @for (section of sections; track section) {
+            @for (section of sections(); track section.id) {
               <a routerLink="/" [fragment]="section.id">{{ section.label | t }}</a>
             }
             <a routerLink="/blog">{{ 'nav.blog' | t }}</a>
@@ -269,7 +269,14 @@ export class AccountLink {
   `,
 })
 export class Topbar {
-  readonly sections = [{id:'projects',label:'nav.projects'},{id:'about',label:'nav.about'},{id:'experience',label:'nav.experience'}] as const;
+  private site = inject(Site);
+  /** "Life" only shows up once there are photos to look at. */
+  readonly sections = computed((): { id: string; label: Key }[] => [
+    { id: 'projects', label: 'nav.projects' },
+    { id: 'about', label: 'nav.about' },
+    ...(this.site.items('photo').length ? [{ id: 'life', label: 'nav.life' as Key }] : []),
+    { id: 'experience', label: 'nav.experience' },
+  ]);
   session = inject(Session);
   music = inject(Music);
   theme = inject(Theme);

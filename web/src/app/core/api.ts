@@ -121,6 +121,8 @@ export class Api {
   deleteItem = (id: string) => this.del('/admin/items/' + id);
   uploadCv = (file: Blob) => firstValueFrom(this.http.put('/api/admin/cv', file, { headers: { 'Content-Type': 'application/pdf' } }));
   deleteCv = () => this.del('/admin/cv');
+  uploadPhoto = (id: string, image: Blob, thumb = false) =>
+    firstValueFrom(this.http.put(`/api/admin/photos/${encodeURIComponent(id)}${thumb ? '?s=t' : ''}`, image, { headers: { 'Content-Type': image.type || 'image/jpeg' } }));
   clearChat = () => this.post('/admin/live/clear');
   deleteChat = (id: string) => this.del('/admin/live/' + id);
 }
