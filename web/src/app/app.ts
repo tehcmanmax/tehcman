@@ -1,4 +1,5 @@
-import { ChangeDetectionStrategy, Component, NgZone, OnInit, effect, inject, signal, untracked } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnInit, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ViewportScroller } from '@angular/common';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { ToastHost } from './ui/toast';
@@ -7,29 +8,25 @@ import { Live } from './core/live';
 import { Music } from './core/music';
 import { Prefs, Session, Shell, Site, Toast } from './core/stores';
 import { Topbar } from './ui/chrome';
-import { Cursor, LiveChat, LiveCursors } from './ui/fx';
+import { LiveChat, LiveCursors } from './ui/fx';
 import { Icon } from './ui/icon';
 import { Intro } from './ui/intro';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, ToastHost, TPipe, Topbar, Cursor, LiveCursors, LiveChat, Intro, Icon],
+  imports: [RouterOutlet, ToastHost, TPipe, Topbar, LiveCursors, LiveChat, Intro, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <a href="#content" class="sr-only z-[200] rounded-md bg-accent px-4 py-2 font-semibold text-bg focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
       {{ 'nav.skip' | t }}
     </a>
-    <div class="fixed inset-x-0 top-0 z-[70] h-0.5 origin-left bg-accent" [style.transform]="'scaleX(' + progress() + ')'" aria-hidden="true"></div>
-    <app-cursor />
-    @if (!isHome()) {
-      <app-topbar />
-    }
-    <div class="relative z-10">
-      <router-outlet />
-    </div>
+    <div #bar class="fixed inset-x-0 top-0 z-[70] h-0.5 origin-left bg-accent will-change-transform" style="transform: scaleX(0)" aria-hidden="true"></div>
+    <app-topbar />
+    <div class="rain" aria-hidden="true" [class.paused]="hidden() || !prefs.rain.get()" (document:visibilitychange)="updateVisibility()"></div>
+    <router-outlet />
     <app-live-cursors />
     <app-live-chat />
-    @if (progress() > 0.25) {
+    @if (showTop()) {
       <button
         class="card fixed bottom-4 left-4 z-40 grid h-10 w-10 place-items-center rounded-full text-ink shadow-lg transition hover:-translate-y-0.5 hover:text-accent sm:bottom-6 sm:left-6"
         (click)="top()"
@@ -38,8 +35,10 @@ import { Intro } from './ui/intro';
         <app-icon name="arrow-up" [size]="18" />
       </button>
     }
-    @if (shell.intro()) {
-      <app-intro (closed)="shell.intro.set(false)" />
+    @defer (when shell.intro()) {
+      @if (shell.intro()) {
+        <app-intro (closed)="shell.intro.set(false)" />
+      }
     }
     <app-toast />
     <div class="adsbox-bait ad-banner adsbygoogle textads banner-ads" #bait aria-hidden="true">&nbsp;</div>
@@ -51,21 +50,36 @@ export class App implements OnInit {
   private session = inject(Session);
   private site = inject(Site);
   private live = inject(Live);
-  private prefs = inject(Prefs);
+  readonly prefs = inject(Prefs);
   private music = inject(Music);
   private toast = inject(Toast);
   private i18n = inject(I18n);
+  private bar = viewChild<ElementRef<HTMLElement>>('bar');
   shell = inject(Shell);
 
-  isHome = signal(location.pathname === '/');
-  progress = signal(0);
+  hidden = signal(document.hidden);
+  updateVisibility() { this.hidden.set(document.hidden); }
+  showTop = signal(false);
   private path = location.pathname;
+  private liveReady = false;
+  private scrollRaf = 0;
 
   constructor() {
+    inject(ViewportScroller).setOffset([0, 88]);
+    effect(() => {
+      document.documentElement.classList.toggle('on-air', this.music.playing());
+    });
     // Live room follows the preference, the current page and the logged-in identity.
+    // Defer the initial WebSocket handshake until idle so it doesn't compete with first paint.
     effect(() => {
       const on = this.prefs.live.get();
-      untracked(() => (on ? this.live.enable(this.path) : this.live.disable()));
+      untracked(() => {
+        if (!on) {
+          this.live.disable();
+        } else if (this.liveReady) {
+          this.live.enable(this.path);
+        }
+      });
     });
     let lastUser: string | null | undefined;
     effect(() => {
@@ -96,19 +110,37 @@ export class App implements OnInit {
     this.session.refresh();
     this.site.load();
 
+    // Open the live WebSocket once the browser finishes initial paint / critical requests.
+    const startLive = () => {
+      this.liveReady = true;
+      if (this.prefs.live.get()) this.live.enable(this.path);
+    };
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => void }).requestIdleCallback;
+    if (ric) ric(startLive, { timeout: 600 });
+    else window.setTimeout(startLive, 300);
+
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       this.path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];
-      this.isHome.set(this.path === '/');
       this.live.setPage(this.path);
+      const el = this.bar()?.nativeElement;
+      if (el) el.style.transform = 'scaleX(0)';
+      if (this.showTop()) this.showTop.set(false);
     });
 
     this.zone.runOutsideAngular(() => {
       window.addEventListener(
         'scroll',
         () => {
-          const h = document.documentElement.scrollHeight - innerHeight;
-          const p = h > 0 ? Math.min(1, scrollY / h) : 0;
-          if (Math.abs(p - this.progress()) > 0.005) this.zone.run(() => this.progress.set(p));
+          if (this.scrollRaf) return;
+          this.scrollRaf = requestAnimationFrame(() => {
+            this.scrollRaf = 0;
+            const h = document.documentElement.scrollHeight - innerHeight;
+            const p = h > 0 ? Math.min(1, Math.max(0, scrollY / h)) : 0;
+            const el = this.bar()?.nativeElement;
+            if (el) el.style.transform = `scaleX(${p})`;
+            const show = p > 0.25;
+            if (show !== this.showTop()) this.zone.run(() => this.showTop.set(show));
+          });
         },
         { passive: true },
       );
@@ -119,30 +151,13 @@ export class App implements OnInit {
           this.zone.run(() => this.shell.intro.update((v) => !v));
         }
       });
-      // Browsers block audio until a gesture: resume music on the first click if it was on last time.
-      if (this.prefs.music.get()) {
-        const resume = () => {
-          this.music.start();
-          window.removeEventListener('pointerdown', resume);
-          window.removeEventListener('keydown', resume);
-        };
-        window.addEventListener('pointerdown', resume);
-        window.addEventListener('keydown', resume);
-      }
     });
-
-    // Interactive intro on the first visit to the home page.
-    let seen = false;
-    try {
-      seen = localStorage.getItem('intro-seen') === '1';
-    } catch {}
-    if (!seen && location.pathname === '/' && !navigator.webdriver) this.shell.intro.set(true);
 
     setTimeout(() => this.detectAdblock(), 2500);
   }
 
   top() {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0 });
   }
 
   /** Classic bait element: ad blockers hide anything that looks like an ad slot. */

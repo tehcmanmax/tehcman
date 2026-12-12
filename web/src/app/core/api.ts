@@ -24,11 +24,25 @@ export interface ContactMsg { id: string; name: string; email: string; message: 
 export interface AdminUser { id: string; email: string; name: string; role: Role; createdAt: number; lastSeen: number | null }
 export interface Stats { users: number; posts: number; comments: number; pending: number; unreadMessages: number; openContacts: number; postViews: number; notes: number; online: number }
 
+type BootPrefetch = {
+  content?: Promise<Content | null>;
+  posts?: Promise<{ posts: PostSummary[] } | null>;
+  github?: Promise<{ repos: Repo[]; fetchedAt?: string } | null>;
+};
+
+function takeBoot<K extends keyof BootPrefetch>(key: K): BootPrefetch[K] | undefined {
+  const b = (window as unknown as { __boot?: BootPrefetch }).__boot;
+  if (!b || !b[key]) return undefined;
+  const p = b[key];
+  delete b[key];
+  return p;
+}
+
 /** Thin typed wrapper over the REST API (same contract as the Quarkus twin). */
 @Injectable({ providedIn: 'root' })
 export class Api {
   private http = inject(HttpClient);
-  private get = <T>(p: string) => firstValueFrom(this.http.get<T>('/api' + p));
+  private get = <T>(p: string, headers?: Record<string, string>) => firstValueFrom(this.http.get<T>('/api' + p, headers ? { headers } : undefined));
   private post = <T>(p: string, b: unknown = {}) => firstValueFrom(this.http.post<T>('/api' + p, b));
   private put = <T>(p: string, b: unknown = {}) => firstValueFrom(this.http.put<T>('/api' + p, b));
   private del = <T>(p: string, b?: unknown) => firstValueFrom(this.http.delete<T>('/api' + p, { body: b }));
@@ -43,9 +57,33 @@ export class Api {
   deleteAccount = (password: string) => this.del('/account', { password });
 
   // public content
-  content = () => this.get<Content>('/content');
-  github = () => this.get<{ repos: Repo[]; fetchedAt?: string }>('/github');
-  posts = () => this.get<{ posts: PostSummary[] }>('/posts');
+  content = async (fresh = false): Promise<Content> => {
+    if (!fresh) {
+      const pre = takeBoot('content');
+      if (pre) {
+        const hit = await pre.catch(() => null);
+        if (hit) return hit;
+      }
+      return this.get<Content>('/content');
+    }
+    return this.get<Content>('/content?fresh=1&_=' + Date.now(), { 'Cache-Control': 'no-cache' });
+  };
+  github = async (): Promise<{ repos: Repo[]; fetchedAt?: string }> => {
+    const pre = takeBoot('github');
+    if (pre) {
+      const hit = await pre.catch(() => null);
+      if (hit) return hit;
+    }
+    return this.get<{ repos: Repo[]; fetchedAt?: string }>('/github');
+  };
+  posts = async (): Promise<{ posts: PostSummary[] }> => {
+    const pre = takeBoot('posts');
+    if (pre) {
+      const hit = await pre.catch(() => null);
+      if (hit) return hit;
+    }
+    return this.get<{ posts: PostSummary[] }>('/posts');
+  };
   postBySlug = (slug: string) => this.get<{ post: Post }>('/posts/' + encodeURIComponent(slug));
   view = (slug: string) => this.post<{ views: number }>(`/posts/${encodeURIComponent(slug)}/view`);
   comments = (thread: string) => this.get<{ comments: Comment[] }>('/comments?thread=' + encodeURIComponent(thread));

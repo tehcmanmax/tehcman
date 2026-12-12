@@ -1,0 +1,655 @@
+<!doctype html>
+<html lang="en" class="dark">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>tehcman — Project Summary</title>
+  <style>
+    :root {
+      --bg: #f7f7f2;
+      --surface: #ffffff;
+      --surface-2: #f0f0e8;
+      --ink: #0f172a;
+      --ink-soft: #334155;
+      --ink-mute: #64748b;
+      --line: #e2e2d8;
+      --accent: #0f766e;
+      --accent-2: #7c3aed;
+      --accent-soft: rgba(15, 118, 110, 0.1);
+      --ok: #059669;
+      --ok-soft: rgba(5, 150, 105, 0.12);
+      --warn: #b45309;
+      --warn-soft: rgba(217, 119, 6, 0.12);
+      color-scheme: light;
+    }
+    html.dark {
+      --bg: #0a0f1d;
+      --surface: #111a2e;
+      --surface-2: #16223b;
+      --ink: #e2e8f0;
+      --ink-soft: #a5b1c4;
+      --ink-mute: #7685a0;
+      --line: #1e2a44;
+      --accent: #5eead4;
+      --accent-2: #a78bfa;
+      --accent-soft: rgba(94, 234, 212, 0.11);
+      --ok: #34d399;
+      --ok-soft: rgba(52, 211, 153, 0.14);
+      --warn: #fbbf24;
+      --warn-soft: rgba(251, 191, 36, 0.14);
+      color-scheme: dark;
+    }
+    * { box-sizing: border-box; }
+    body {
+      margin: 0;
+      background:
+        radial-gradient(640px 380px at 14% 0%, var(--accent-soft), transparent 70%),
+        radial-gradient(520px 340px at 90% 10%, rgba(167, 139, 250, 0.08), transparent 70%),
+        var(--bg);
+      color: var(--ink-soft);
+      font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+      line-height: 1.55;
+      -webkit-font-smoothing: antialiased;
+    }
+    .wrap {
+      max-width: 1020px;
+      margin: 0 auto;
+      padding: 28px 20px 48px;
+    }
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+    code, pre {
+      font-family: ui-monospace, SFMono-Regular, "JetBrains Mono", Menlo, monospace;
+    }
+    code {
+      background: var(--accent-soft);
+      color: var(--ink);
+      padding: 1px 6px;
+      border-radius: 5px;
+      font-size: 0.84em;
+    }
+    pre {
+      margin: 8px 0 0;
+      padding: 12px 14px;
+      background: #070b16;
+      color: #e2e8f0;
+      border: 1px solid var(--line);
+      border-radius: 10px;
+      font-size: 12.5px;
+      overflow-x: auto;
+      line-height: 1.5;
+    }
+
+    /* Header */
+    .hero {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding: 24px 26px;
+      border: 1px solid var(--line);
+      border-radius: 18px;
+      background: var(--surface);
+    }
+    .brand { display: flex; align-items: center; gap: 16px; }
+    .logo-box {
+      width: 56px;
+      height: 50px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      background: var(--bg);
+      display: grid;
+      place-items: center;
+      flex-shrink: 0;
+    }
+    h1 {
+      margin: 0;
+      font-size: 26px;
+      line-height: 1.15;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .subtitle { margin: 4px 0 0; font-size: 14px; color: var(--ink-mute); }
+    .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+    .btn {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 8px 13px;
+      border-radius: 9px;
+      font-size: 13px;
+      font-weight: 600;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--ink);
+      cursor: pointer;
+    }
+    .btn:hover { border-color: var(--accent); text-decoration: none; }
+    .btn.primary {
+      background: var(--accent);
+      color: var(--bg);
+      border-color: transparent;
+    }
+    .pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 2px 10px;
+      border-radius: 999px;
+      font-size: 11px;
+      font-weight: 700;
+      letter-spacing: 0.04em;
+      text-transform: uppercase;
+      background: var(--ok-soft);
+      color: var(--ok);
+    }
+    .dot {
+      width: 7px;
+      height: 7px;
+      border-radius: 50%;
+      background: currentColor;
+    }
+
+    /* Stats */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 12px;
+      margin-top: 16px;
+    }
+    .stat {
+      padding: 16px 18px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+    .stat-label {
+      font-size: 11px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      color: var(--ink-mute);
+    }
+    .stat-val {
+      margin-top: 6px;
+      font-size: 26px;
+      font-weight: 800;
+      color: var(--ink);
+      letter-spacing: -0.02em;
+    }
+    .stat-sub { margin-top: 2px; font-size: 12px; color: var(--ink-mute); }
+
+    /* Sections */
+    section { margin-top: 24px; }
+    h2 {
+      margin: 0 0 12px;
+      font-size: 12px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.12em;
+      color: var(--ink);
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+    h2::before {
+      content: "";
+      width: 18px;
+      height: 2px;
+      background: var(--accent);
+      border-radius: 2px;
+    }
+    .grid-2 {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .card {
+      padding: 18px 20px;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+    .card h3 {
+      margin: 0 0 10px;
+      font-size: 15px;
+      color: var(--ink);
+    }
+
+    /* Feature lists */
+    .checklist { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; font-size: 13.5px; }
+    .checklist li { display: flex; align-items: flex-start; gap: 8px; }
+    .chk {
+      flex-shrink: 0;
+      width: 17px;
+      height: 17px;
+      margin-top: 2px;
+      border-radius: 5px;
+      background: var(--ok-soft);
+      color: var(--ok);
+      font-size: 11px;
+      font-weight: 800;
+      display: grid;
+      place-items: center;
+    }
+    .chk.todo { background: var(--warn-soft); color: var(--warn); }
+
+    /* Table */
+    .table-wrap {
+      overflow-x: auto;
+      border: 1px solid var(--line);
+      border-radius: 14px;
+      background: var(--surface);
+    }
+    table { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+    th, td { padding: 10px 14px; text-align: left; border-bottom: 1px solid var(--line); }
+    tr:last-child td { border-bottom: none; }
+    th {
+      font-size: 11px;
+      text-transform: uppercase;
+      letter-spacing: 0.07em;
+      color: var(--ink-mute);
+      background: var(--surface-2);
+    }
+    td strong { color: var(--ink); }
+
+    /* Architecture flow */
+    .flow {
+      display: grid;
+      gap: 10px;
+      margin-bottom: 14px;
+    }
+    .lane {
+      display: flex;
+      flex-wrap: wrap;
+      align-items: center;
+      gap: 8px;
+      padding: 12px 14px;
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      font-size: 12.5px;
+    }
+    .lane-tag {
+      font-size: 10.5px;
+      font-weight: 800;
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      padding: 3px 8px;
+      border-radius: 6px;
+      background: var(--accent-soft);
+      color: var(--accent);
+      min-width: 110px;
+      text-align: center;
+    }
+    .node {
+      padding: 5px 10px;
+      border-radius: 8px;
+      border: 1px solid var(--line);
+      background: var(--surface-2);
+      color: var(--ink);
+      font-weight: 600;
+    }
+    .arrow { color: var(--ink-mute); font-weight: 700; }
+
+    /* Bundle chart */
+    .bars { display: grid; gap: 10px; margin-top: 6px; }
+    .bar-row { display: grid; gap: 4px; font-size: 12.5px; }
+    .bar-meta { display: flex; justify-content: space-between; color: var(--ink); font-weight: 600; }
+    .bar-track {
+      height: 12px;
+      border-radius: 999px;
+      background: var(--surface-2);
+      overflow: hidden;
+      border: 1px solid var(--line);
+    }
+    .bar-fill { height: 100%; border-radius: 999px; }
+    .bar-before { background: #64748b; }
+    .bar-after { background: linear-gradient(90deg, var(--accent), var(--accent-2)); }
+
+    /* Notes */
+    .callout {
+      padding: 12px 15px;
+      border-radius: 12px;
+      border: 1px solid var(--line);
+      border-left: 3px solid var(--accent);
+      background: var(--surface);
+      font-size: 13.5px;
+    }
+    .callout.warn { border-left-color: var(--warn); }
+    .callout strong { color: var(--ink); }
+
+    /* Collapsible reference */
+    details {
+      border: 1px solid var(--line);
+      border-radius: 12px;
+      background: var(--surface);
+      padding: 12px 16px;
+    }
+    summary {
+      cursor: pointer;
+      font-weight: 700;
+      font-size: 13.5px;
+      color: var(--ink);
+    }
+    .chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 10px; }
+    .chip {
+      padding: 3px 9px;
+      border-radius: 999px;
+      font-size: 12px;
+      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+
+    footer {
+      margin-top: 32px;
+      padding-top: 16px;
+      border-top: 1px solid var(--line);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      gap: 10px;
+      font-size: 12px;
+      color: var(--ink-mute);
+    }
+
+    @media (max-width: 760px) {
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .grid-2 { grid-template-columns: 1fr; }
+    }
+    @media print {
+      .no-print { display: none !important; }
+      body { background: #fff; color: #1e293b; }
+      .card, .hero, .stat, .table-wrap, .lane, .callout, details { break-inside: avoid; }
+    }
+  </style>
+</head>
+<body>
+  <div class="wrap">
+    <!-- Hero -->
+    <header class="hero">
+      <div class="brand">
+        <div class="logo-box" aria-hidden="true">
+          <svg width="38" height="32" viewBox="0 0 56 48">
+            <defs>
+              <linearGradient id="mdg" x1="0" x2="1" y1="0" y2="1">
+                <stop offset="0%" stop-color="#5eead4" />
+                <stop offset="100%" stop-color="#a78bfa" />
+              </linearGradient>
+            </defs>
+            <path d="M6 38V10l9 14 9-14v28" fill="none" stroke="url(#mdg)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M30 10h5a14 14 0 0 1 0 28h-5z" fill="none" stroke="url(#mdg)" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round" />
+            <rect x="47" y="34" width="7" height="4" rx="1" fill="#5eead4" />
+          </svg>
+        </div>
+        <div>
+          <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+            <h1>tehcman — Project Summary</h1>
+            <span class="pill"><span class="dot"></span> Live</span>
+          </div>
+          <p class="subtitle">Personal website &amp; bilingual CMS for Max · Shipped Dec 7, 2026</p>
+        </div>
+      </div>
+      <div class="actions no-print">
+        <a class="btn primary" href="https://tehcman.pages.dev" target="_blank" rel="noopener">Open live site ↗</a>
+        <a class="btn" href="https://github.com/tehcmanmax/tehcman" target="_blank" rel="noopener">GitHub repo ↗</a>
+        <button class="btn" type="button" id="themeBtn" onclick="document.documentElement.classList.toggle('dark')">Toggle theme</button>
+        <button class="btn" type="button" onclick="window.print()">Print / PDF</button>
+      </div>
+    </header>
+
+    <!-- KPI strip -->
+    <div class="stats">
+      <div class="stat">
+        <div class="stat-label">Hosting Cost</div>
+        <div class="stat-val" style="color:var(--accent)">CHF 0</div>
+        <div class="stat-sub">Cloudflare free tier (WEUR)</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Contract Tests</div>
+        <div class="stat-val">22 / 22</div>
+        <div class="stat-sub">11 Worker + 11 Quarkus</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Initial Transfer</div>
+        <div class="stat-val">113 kB</div>
+        <div class="stat-sub">445 kB raw (−38% bundle)</div>
+      </div>
+      <div class="stat">
+        <div class="stat-label">Repo Commit</div>
+        <div class="stat-val" style="font-family:ui-monospace,monospace;font-size:21px;padding-top:4px;">bb2f529</div>
+        <div class="stat-sub">78 tracked files · 0 secrets</div>
+      </div>
+    </div>
+
+    <!-- Architecture -->
+    <section>
+      <h2>Dual-Stack Architecture</h2>
+      <div class="flow">
+        <div class="lane">
+          <span class="lane-tag">Live · Free</span>
+          <span class="node">Angular 22 + Tailwind</span>
+          <span class="arrow">→</span>
+          <span class="node">CF Pages</span>
+          <span class="arrow">→</span>
+          <span class="node">Service Proxy</span>
+          <span class="arrow">→</span>
+          <span class="node">Hono Worker</span>
+          <span class="arrow">→</span>
+          <span class="node">D1 + Durable Object</span>
+        </div>
+        <div class="lane">
+          <span class="lane-tag">Docker / AWS</span>
+          <span class="node">Angular 22 + Tailwind</span>
+          <span class="arrow">→</span>
+          <span class="node">Nginx Proxy</span>
+          <span class="arrow">→</span>
+          <span class="node">Quarkus 3.15 (Java 21)</span>
+          <span class="arrow">→</span>
+          <span class="node">PostgreSQL 16 + WebSockets Next</span>
+        </div>
+      </div>
+
+      <div class="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Layer</th>
+              <th>Cloudflare (live, CHF 0/mo)</th>
+              <th>Self-hosted / AWS Twin</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr><td><strong>Frontend</strong></td><td>Angular 22 + Tailwind CSS v4 on Pages</td><td>Same production bundle via Nginx</td></tr>
+            <tr><td><strong>Same-origin API</strong></td><td><code>pages/functions/api/[[path]].ts</code></td><td><code>web/nginx.conf</code> (incl. WS upgrade)</td></tr>
+            <tr><td><strong>Backend API</strong></td><td>TypeScript / Hono Worker (<code>tehcman-api</code>)</td><td>Java 21 / Quarkus 3.15 (<code>quarkus/</code>)</td></tr>
+            <tr><td><strong>Database</strong></td><td>Cloudflare D1 SQLite (<code>WEUR</code>)</td><td>PostgreSQL 16 (JDBC, auto-migrated)</td></tr>
+            <tr><td><strong>Live room</strong></td><td>Durable Object (WebSocket Hibernation)</td><td>Quarkus WebSockets Next (<code>OpenConnections</code>)</td></tr>
+            <tr><td><strong>IaC / Ops</strong></td><td>Wrangler + daily cron (<code>23 4 * * *</code>)</td><td><code>docker-compose.yml</code> + Terraform (<code>eu-central-2</code>)</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+
+    <!-- Features -->
+    <section>
+      <h2>Delivered Features</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>CMS &amp; Content</h3>
+          <ul class="checklist">
+            <li><span class="chk">✓</span><span><strong>Admin CMS (<code>/admin</code>)</strong> — edit profile, 7 section kinds, posts, CV PDF</span></li>
+            <li><span class="chk">✓</span><span><strong>Bilingual blog</strong> — EN/DE Markdown editor with live preview &amp; views</span></li>
+            <li><span class="chk">✓</span><span><strong>Old tehcman.com features</strong> — CV timeline, 5-bar languages, certs, contact</span></li>
+            <li><span class="chk">✓</span><span><strong>Back in time (<code>/time-machine</code>)</strong> — v1 (2022) to v3 (2026) with 4 screenshots</span></li>
+            <li><span class="chk">✓</span><span><strong>Live GitHub repos</strong> — server cached + client fallback (8 repos live)</span></li>
+            <li><span class="chk">✓</span><span><strong>RSS feed</strong> — valid RSS 2.0 at <code>/api/rss.xml</code></span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Auth, Comments &amp; Messaging</h3>
+          <ul class="checklist">
+            <li><span class="chk">✓</span><span><strong>User accounts</strong> — PBKDF2-SHA256 + <code>HttpOnly</code> <code>sid</code> cookies</span></li>
+            <li><span class="chk">✓</span><span><strong>Instant member comments</strong> — guests queue for admin review</span></li>
+            <li><span class="chk">✓</span><span><strong>Guestbook &amp; post threads</strong> — 1-level threaded replies + honeypot</span></li>
+            <li><span class="chk">✓</span><span><strong>Direct messages</strong> — private thread between users &amp; admin</span></li>
+            <li><span class="chk">✓</span><span><strong>Contact form</strong> — lands in <code>/admin#contacts</code> with handled toggle</span></li>
+            <li><span class="chk">✓</span><span><strong>Privacy controls</strong> — JSON data export &amp; self-service account delete</span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Interactive UX &amp; Polish</h3>
+          <ul class="checklist">
+            <li><span class="chk">✓</span><span><strong>Live cursors &amp; chat</strong> — WebSocket room showing peers on same page</span></li>
+            <li><span class="chk">✓</span><span><strong>Dark / light ripple</strong> — View Transitions circle reveal + CSS fallback</span></li>
+            <li><span class="chk">✓</span><span><strong>Interactive terminal intro</strong> — <code>System.out.println(greetings);</code> + CLI (<code>`</code>)</span></li>
+            <li><span class="chk">✓</span><span><strong>Custom cursor &amp; glow</strong> — dot + spring ring + radial spotlight</span></li>
+            <li><span class="chk">✓</span><span><strong>Animated logo</strong> — self-drawing <code>MD</code> SVG + hover redraw</span></li>
+            <li><span class="chk">✓</span><span><strong>Chill background music</strong> — procedural 72 BPM Web Audio lo-fi loop</span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Extras, Copy &amp; Security</h3>
+          <ul class="checklist">
+            <li><span class="chk">✓</span><span><strong>German &amp; English</strong> — auto-detected + <code>EN</code>/<code>DE</code> switcher</span></li>
+            <li><span class="chk">✓</span><span><strong>Scroll cues</strong> — top progress bar + frosted <code>SCROLL</code> pill</span></li>
+            <li><span class="chk">✓</span><span><strong>Aura-style toasts</strong> — auto-dismiss, pause on hover, zero watermark</span></li>
+            <li><span class="chk">✓</span><span><strong>Ad-block detection</strong> — friendly toast suggesting coffee instead</span></li>
+            <li><span class="chk">✓</span><span><strong>Buy Me a Coffee &amp; license</strong> — <code>CC BY-NC-SA 4.0</code> in footer</span></li>
+            <li><span class="chk">✓</span><span><strong>Strict CSP &amp; CSRF guard</strong> — <code>script-src 'self'</code>, origin checks, rate limits</span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Bundle improvement + Verification -->
+    <section>
+      <h2>Bundle Size &amp; Verification</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Initial Bundle (After Replacing PrimeNG v22)</h3>
+          <div class="bars">
+            <div class="bar-row">
+              <div class="bar-meta"><span>Before (raw JS + CSS)</span><span>722 kB</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:100%"></div></div>
+            </div>
+            <div class="bar-row">
+              <div class="bar-meta"><span>After (raw JS + CSS)</span><span>445 kB (−38%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:61.6%"></div></div>
+            </div>
+            <div class="bar-row" style="margin-top:6px;">
+              <div class="bar-meta"><span>Before (gzipped transfer)</span><span>163 kB</span></div>
+              <div class="bar-track"><div class="bar-fill bar-before" style="width:100%"></div></div>
+            </div>
+            <div class="bar-row">
+              <div class="bar-meta"><span>After (gzipped transfer)</span><span>113 kB (−31%)</span></div>
+              <div class="bar-track"><div class="bar-fill bar-after" style="width:69.3%"></div></div>
+            </div>
+          </div>
+        </div>
+        <div class="card">
+          <h3>Checks Passed</h3>
+          <ul class="checklist">
+            <li><span class="chk">✓</span><span>Cloudflare Worker API tests: <strong>11 / 11</strong></span></li>
+            <li><span class="chk">✓</span><span>Quarkus 3.15 + Postgres 16 API tests: <strong>11 / 11</strong></span></li>
+            <li><span class="chk">✓</span><span>Worker TypeScript typecheck &amp; Angular prod build (0 warnings)</span></li>
+            <li><span class="chk">✓</span><span>Live Chrome check on <code>tehcman.pages.dev</code>: <strong>0 console/CSP errors</strong></span></li>
+            <li><span class="chk">✓</span><span><code>wss://tehcman.pages.dev/api/live</code> WebSocket verified</span></li>
+            <li><span class="chk">✓</span><span><code>docker compose config</code>, <code>nginx -t</code>, <code>terraform fmt</code></span></li>
+          </ul>
+        </div>
+      </div>
+    </section>
+
+    <!-- Admin setup & Next steps -->
+    <section>
+      <h2>Next Steps &amp; Key Commands</h2>
+      <div class="grid-2">
+        <div class="card">
+          <h3>Your Checklist</h3>
+          <ul class="checklist">
+            <li><span class="chk todo">1</span><span>Open <code>/login</code> → <strong>Sign up</strong> with <code>tehcmanmax@gmail.com</code> + your setup code (from chat — not stored in this file)</span></li>
+            <li><span class="chk todo">2</span><span>Rotate or replace <code>ADMIN_SETUP_CODE</code> in Cloudflare after claiming admin</span></li>
+            <li><span class="chk todo">3</span><span>Upload your CV PDF in <code>/admin</code> (Overview tab) when ready</span></li>
+            <li><span class="chk todo">4</span><span>Optional: attach custom domain <code>tehcman.com</code> in Cloudflare Pages</span></li>
+            <li><span class="chk todo">5</span><span>Optional: add a read-only <code>GITHUB_TOKEN</code> secret for edge caching</span></li>
+          </ul>
+        </div>
+        <div class="card">
+          <h3>Common Commands</h3>
+          <pre># Local Cloudflare dev
+cd api &amp;&amp; npm run dev      # :8790
+cd web &amp;&amp; npm start        # :4200
+
+# Deploy Cloudflare updates
+cd api &amp;&amp; npx wrangler deploy
+cd ../web &amp;&amp; npm run build
+cd ../pages &amp;&amp; ../api/node_modules/.bin/wrangler \
+  pages deploy ../web/dist/web/browser \
+  --project-name tehcman --branch main
+
+# Run contract tests (Worker or Quarkus)
+cd api &amp;&amp; BASE=http://localhost:8790 npm test
+
+# Rotate admin setup code
+cd api &amp;&amp; npx wrangler secret put ADMIN_SETUP_CODE</pre>
+        </div>
+      </div>
+    </section>
+
+    <!-- Trade-offs -->
+    <section style="display:grid;gap:10px;">
+      <h2>Important Notes</h2>
+      <div class="callout warn">
+        <strong>PrimeNG v22 License Watermark:</strong> <code>primeng@22.1.6</code> requires a PrimeUI license key (even for its free Community License) and displayed a red <em>"Invalid PrimeUI License"</em> badge over the live-chat pill. Replaced with a zero-dependency Aura-styled toast host (<code>web/src/app/ui/toast.ts</code>) to stay license-clean and shrink the bundle.
+      </div>
+      <div class="callout">
+        <strong>GitHub API Edge Limit:</strong> Shared Cloudflare Workers IPs hit GitHub's unauthenticated rate limit, so the frontend transparently falls back to querying <code>api.github.com</code> directly from the visitor's browser when the server cache is empty.
+      </div>
+      <div class="callout">
+        <strong>Docker Hub Pull &amp; AWS:</strong> Local <code>docker compose up --build</code> stalled fetching uncached base images from Docker Hub; Quarkus was verified directly against cached <code>postgres:16-alpine</code>. AWS Terraform (<code>infra/</code>) is ready whenever valid AWS credentials are configured.
+      </div>
+    </section>
+
+    <!-- Collapsible routes -->
+    <section>
+      <details>
+        <summary>Routes &amp; API Surface (click to expand)</summary>
+        <div class="chips">
+          <span class="chip">/</span>
+          <span class="chip">/blog</span>
+          <span class="chip">/blog/:slug</span>
+          <span class="chip">/login</span>
+          <span class="chip">/account</span>
+          <span class="chip">/admin</span>
+          <span class="chip">/time-machine</span>
+          <span class="chip">/privacy</span>
+        </div>
+        <div class="chips">
+          <span class="chip">GET /api/health</span>
+          <span class="chip">GET /api/content</span>
+          <span class="chip">GET /api/posts</span>
+          <span class="chip">GET /api/posts/:slug</span>
+          <span class="chip">POST /api/posts/:slug/view</span>
+          <span class="chip">GET /api/rss.xml</span>
+          <span class="chip">GET /api/github</span>
+          <span class="chip">GET /api/cv</span>
+          <span class="chip">POST /api/auth/*</span>
+          <span class="chip">GET/POST/DEL /api/comments</span>
+          <span class="chip">GET/POST /api/messages</span>
+          <span class="chip">POST /api/contact</span>
+          <span class="chip">WS /api/live</span>
+          <span class="chip">/api/admin/*</span>
+        </div>
+      </details>
+    </section>
+
+    <footer>
+      <span>CC BY-NC-SA 4.0 2021–PRESENT © Max</span>
+      <span>Companion imports: <code>docs/summary-notion.md</code> · <code>docs/summary-obsidian.md</code></span>
+    </footer>
+  </div>
+</body>
+</html>

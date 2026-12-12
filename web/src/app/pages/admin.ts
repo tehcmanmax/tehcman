@@ -17,7 +17,6 @@ const KIND_TEMPLATES: Record<string, object> = {
   skill: { group: '', group_de: '', items: [] },
   language: { name: '', name_de: '', level: 3, note: '', note_de: '' },
   cert: { name: '', year: '', url: '' },
-  beyond: { icon: '✨', text: '', text_de: '' },
 };
 
 const SETTING_FIELDS: { key: string; label: string; long?: boolean }[] = [
@@ -460,12 +459,12 @@ const SETTING_FIELDS: { key: string; label: string; long?: boolean }[] = [
               @for (it of kindItems(); track it.id) {
                 <li class="rounded-xl border border-line p-3">
                   <div class="mb-2 flex items-center gap-2">
-                    <input class="field !w-20 !py-1 text-xs" type="number" [(ngModel)]="drafts[it.id].sort" [name]="'sort' + it.id" aria-label="Sort" />
+                    <input class="field !w-20 !py-1 text-xs" type="number" [(ngModel)]="draft(it).sort" [name]="'sort' + it.id" aria-label="Sort" />
                     <span class="truncate text-sm font-semibold text-ink">{{ it.data.name || it.data.role || it.data.title || it.data.group || it.data.text }}</span>
                     <button class="btn ml-auto !py-1" (click)="saveItem(it)">Save</button>
                     <button class="icon-btn hover:!text-red-500" (click)="removeItem(it)" aria-label="Delete"><app-icon name="trash" [size]="15" /></button>
                   </div>
-                  <textarea class="field font-mono text-xs" rows="6" [(ngModel)]="drafts[it.id].json" [name]="'json' + it.id" spellcheck="false"></textarea>
+                  <textarea class="field font-mono text-xs" rows="6" [(ngModel)]="draft(it).json" [name]="'json' + it.id" spellcheck="false"></textarea>
                 </li>
               }
             </ul>
@@ -586,6 +585,7 @@ export class Admin implements OnInit {
   }
 
   open(t: Tab) {
+    if (t === 'content') this.syncContentForm();
     this.tab.set(t);
     history.replaceState(null, '', '/admin#' + t);
     const load: Record<Tab, () => unknown> = {
@@ -599,7 +599,6 @@ export class Admin implements OnInit {
       users: () => this.api.users().then((r) => this.users.set(r.users)),
     };
     Promise.resolve(load[t]()).catch((e) => this.toast.error(e));
-    this.session.refresh();
   }
 
   // personal notes (admin-only)
@@ -630,6 +629,12 @@ export class Admin implements OnInit {
   noteSnippet(body: string): string {
     return (body || '').replace(/[#>*`_\[\]\-|]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 120) || 'Empty note';
   }
+  private upsertNoteInList(saved: Note) {
+    this.notes.update((list) => {
+      const rest = list.filter((x) => x.id !== saved.id);
+      return [...rest, saved].sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt);
+    });
+  }
   async saveNote() {
     const n = this.activeNote();
     if (!n) return;
@@ -644,9 +649,8 @@ export class Admin implements OnInit {
       const r = n.id ? await this.api.updateNote(n.id, payload) : await this.api.createNote(payload);
       this.noteTagsText = r.note.tags.join(', ');
       this.activeNote.set({ ...r.note });
+      this.upsertNoteInList(r.note);
       this.toast.raw('success', 'Private note saved');
-      const all = await this.api.adminNotes();
-      this.notes.set(all.notes);
     } catch (e) {
       this.toast.error(e);
     } finally {
@@ -654,11 +658,18 @@ export class Admin implements OnInit {
     }
   }
   async togglePinNote(n: Partial<Note>) {
-    n.pinned = !n.pinned;
+    const prevPinned = !!n.pinned;
+    n.pinned = !prevPinned;
     if (!n.id) {
       this.activeNote.set({ ...n });
       return;
     }
+    this.activeNote.set({ ...n });
+    this.notes.update((list) =>
+      list
+        .map((x) => (x.id === n.id ? { ...x, pinned: !!n.pinned } : x))
+        .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
+    );
     try {
       const r = await this.api.updateNote(n.id, {
         title: n.title ?? 'Untitled',
@@ -667,24 +678,38 @@ export class Admin implements OnInit {
         pinned: !!n.pinned,
       });
       this.activeNote.set({ ...r.note });
-      const all = await this.api.adminNotes();
-      this.notes.set(all.notes);
+      this.upsertNoteInList(r.note);
       this.toast.raw('success', r.note.pinned ? 'Pinned note' : 'Unpinned note');
     } catch (e) {
+      n.pinned = prevPinned;
+      this.activeNote.set({ ...n });
+      this.notes.update((list) =>
+        list
+          .map((x) => (x.id === n.id ? { ...x, pinned: prevPinned } : x))
+          .sort((a, b) => Number(b.pinned) - Number(a.pinned) || b.updatedAt - a.updatedAt),
+      );
       this.toast.error(e);
     }
   }
   async removeNote(n: Partial<Note>) {
     if (!n.id || !confirm(`Delete private note “${n.title}”?`)) return;
+    const prevNotes = this.notes();
+    const prevActive = this.activeNote();
+    const prevTags = this.noteTagsText;
+    const prevView = this.noteView();
+    const next = prevNotes.filter((x) => x.id !== n.id);
+    this.notes.set(next);
+    this.activeNote.set(next[0] ? { ...next[0] } : null);
+    this.noteTagsText = next[0] ? next[0].tags.join(', ') : '';
+    this.noteView.set('read');
     try {
       await this.api.deleteNote(n.id);
-      const next = this.notes().filter((x) => x.id !== n.id);
-      this.notes.set(next);
-      this.activeNote.set(next[0] ? { ...next[0] } : null);
-      this.noteTagsText = next[0] ? next[0].tags.join(', ') : '';
-      this.noteView.set('read');
       this.toast.raw('success', 'Note deleted');
     } catch (e) {
+      this.notes.set(prevNotes);
+      this.activeNote.set(prevActive);
+      this.noteTagsText = prevTags;
+      this.noteView.set(prevView);
       this.toast.error(e);
     }
   }
@@ -744,19 +769,26 @@ export class Admin implements OnInit {
     try {
       const r = p.id ? await this.api.updatePost(p.id, payload) : await this.api.createPost(payload);
       this.editing.set(r.post);
+      this.posts.update((ps) => {
+        const rest = ps.filter((x) => x.id !== r.post.id);
+        return [r.post, ...rest].sort((a, b) => (b.publishedAt ?? b.updatedAt) - (a.publishedAt ?? a.updatedAt));
+      });
+      this.site.invalidatePosts();
       this.toast.raw('success', 'Post saved');
-      this.api.adminPosts().then((x) => this.posts.set(x.posts));
     } catch (e) {
       this.toast.error(e);
     }
   }
   async removePost(p: Post) {
     if (!confirm(`Delete “${p.title}” and its comments?`)) return;
+    const prev = this.posts();
+    this.posts.set(prev.filter((x) => x.id !== p.id));
     try {
       await this.api.deletePost(p.id);
-      this.posts.update((ps) => ps.filter((x) => x.id !== p.id));
+      this.site.invalidatePosts();
       this.toast.raw('success', 'Post deleted');
     } catch (e) {
+      this.posts.set(prev);
       this.toast.error(e);
     }
   }
@@ -766,22 +798,42 @@ export class Admin implements OnInit {
     return this.api.adminComments(this.onlyPending() ? 'pending' : undefined).then((r) => this.comments.set(r.comments));
   }
   async approve(c: Comment) {
+    const prev = this.comments();
+    const prevBadges = this.session.badges();
+    this.comments.set(
+      this.onlyPending()
+        ? prev.filter((x) => x.id !== c.id)
+        : prev.map((x) => (x.id === c.id ? { ...x, status: 'approved' as const } : x)),
+    );
+    if (c.status === 'pending') {
+      this.session.badges.update((b) => ({ ...b, pending: Math.max(0, (b.pending ?? 1) - 1) }));
+    }
     try {
       await this.api.approveComment(c.id);
+      this.site.invalidatePosts();
       this.toast.raw('success', 'Approved');
-      this.loadComments();
-      this.session.refresh();
     } catch (e) {
+      this.comments.set(prev);
+      this.session.badges.set(prevBadges);
       this.toast.error(e);
     }
   }
   async removeComment(c: Comment) {
     if (!confirm('Delete this comment?')) return;
+    const prev = this.comments();
+    const prevBadges = this.session.badges();
+    const removedPending = prev.filter((x) => (x.id === c.id || x.parentId === c.id) && x.status === 'pending').length;
+    this.comments.set(prev.filter((x) => x.id !== c.id && x.parentId !== c.id));
+    if (removedPending > 0) {
+      this.session.badges.update((b) => ({ ...b, pending: Math.max(0, (b.pending ?? removedPending) - removedPending) }));
+    }
     try {
       await this.api.deleteComment(c.id);
-      this.loadComments();
-      this.session.refresh();
+      this.site.invalidatePosts();
+      this.toast.raw('success', 'Comment deleted');
     } catch (e) {
+      this.comments.set(prev);
+      this.session.badges.set(prevBadges);
       this.toast.error(e);
     }
   }
@@ -792,8 +844,11 @@ export class Admin implements OnInit {
       const r = await this.api.conversation(userId);
       this.convUser.set(r.user);
       this.convMessages.set(r.messages);
-      this.conversations.update((cs) => cs.map((c) => (c.userId === userId ? { ...c, unread: 0 } : c)));
-      this.session.refresh();
+      const unreadInConv = this.conversations().find((c) => c.userId === userId)?.unread ?? 0;
+      if (unreadInConv > 0) {
+        this.conversations.update((cs) => cs.map((c) => (c.userId === userId ? { ...c, unread: 0 } : c)));
+        this.session.badges.update((b) => ({ ...b, messages: Math.max(0, (b.messages ?? unreadInConv) - unreadInConv) }));
+      }
     } catch (e) {
       this.toast.error(e);
     }
@@ -812,40 +867,61 @@ export class Admin implements OnInit {
 
   // contacts
   async toggleHandled(c: ContactMsg) {
+    const prev = this.contacts();
+    const prevBadges = this.session.badges();
+    const nextHandled = !c.handled;
+    this.contacts.set(prev.map((x) => (x.id === c.id ? { ...x, handled: nextHandled } : x)));
+    this.session.badges.update((b) => ({ ...b, contacts: Math.max(0, (b.contacts ?? 0) + (nextHandled ? -1 : 1)) }));
     try {
-      await this.api.markContact(c.id, !c.handled);
-      this.contacts.update((cs) => cs.map((x) => (x.id === c.id ? { ...x, handled: !c.handled } : x)));
-      this.session.refresh();
+      await this.api.markContact(c.id, nextHandled);
     } catch (e) {
+      this.contacts.set(prev);
+      this.session.badges.set(prevBadges);
       this.toast.error(e);
     }
   }
   async removeContact(c: ContactMsg) {
     if (!confirm('Delete this message?')) return;
+    const prev = this.contacts();
+    const prevBadges = this.session.badges();
+    this.contacts.set(prev.filter((x) => x.id !== c.id));
+    if (!c.handled) this.session.badges.update((b) => ({ ...b, contacts: Math.max(0, (b.contacts ?? 1) - 1) }));
     try {
       await this.api.deleteContact(c.id);
-      this.contacts.update((cs) => cs.filter((x) => x.id !== c.id));
-      this.session.refresh();
+      this.toast.raw('success', 'Message deleted');
     } catch (e) {
+      this.contacts.set(prev);
+      this.session.badges.set(prevBadges);
       this.toast.error(e);
     }
   }
 
   // site content
+  draft(it: Item) {
+    return (this.drafts[it.id] ??= { json: JSON.stringify(it.data, null, 2), sort: it.sort });
+  }
+  private syncContentForm() {
+    this.settings = { ...this.site.s() };
+    const next: Record<string, { json: string; sort: number }> = {};
+    for (const it of this.site.content()?.items ?? []) {
+      next[it.id] = { json: JSON.stringify(it.data, null, 2), sort: it.sort };
+    }
+    this.drafts = next;
+  }
   async loadContent() {
     await this.site.load(true);
-    this.settings = { ...this.site.s() };
-    this.drafts = {};
-    for (const it of this.site.content()?.items ?? []) this.drafts[it.id] = { json: JSON.stringify(it.data, null, 2), sort: it.sort };
+    this.syncContentForm();
   }
   async saveSettings() {
     const out: Record<string, string> = {};
     for (const f of SETTING_FIELDS) out[f.key] = this.settings[f.key] ?? '';
+    const prev = this.site.content();
+    this.site.patchSettings(out);
     try {
       await this.api.saveSettings(out);
-      await this.site.load(true);
       this.toast.raw('success', 'Settings saved');
     } catch (e) {
+      this.site.replace(prev);
       this.toast.error(e);
     }
   }
@@ -857,18 +933,26 @@ export class Admin implements OnInit {
       this.toast.raw('error', 'Invalid JSON');
       return;
     }
+    const parsedSort = Number(this.drafts[it.id].sort);
+    const sort = Number.isFinite(parsedSort) ? parsedSort : it.sort;
+    const prev = this.site.content();
+    const prevDraft = { ...this.drafts[it.id] };
+    this.site.upsertItem({ ...it, data, sort });
+    this.drafts[it.id] = { json: JSON.stringify(data, null, 2), sort };
     try {
-      await this.api.saveItem(it.id, data, Number(this.drafts[it.id].sort));
-      await this.loadContent();
+      await this.api.saveItem(it.id, data, sort);
       this.toast.raw('success', 'Saved');
     } catch (e) {
+      this.site.replace(prev);
+      this.drafts[it.id] = prevDraft;
       this.toast.error(e);
     }
   }
   async addItem() {
     try {
-      await this.api.addItem(this.kind(), KIND_TEMPLATES[this.kind()]);
-      await this.loadContent();
+      const r = await this.api.addItem(this.kind(), KIND_TEMPLATES[this.kind()]);
+      this.drafts[r.item.id] = { json: JSON.stringify(r.item.data, null, 2), sort: r.item.sort };
+      this.site.upsertItem(r.item);
       this.toast.raw('info', 'Added an empty entry at the end. Fill it in and save.');
     } catch (e) {
       this.toast.error(e);
@@ -876,10 +960,16 @@ export class Admin implements OnInit {
   }
   async removeItem(it: Item) {
     if (!confirm('Delete this entry?')) return;
+    const prev = this.site.content();
+    const prevDraft = this.drafts[it.id];
+    delete this.drafts[it.id];
+    this.site.removeItem(it.id);
     try {
       await this.api.deleteItem(it.id);
-      await this.loadContent();
+      this.toast.raw('success', 'Entry deleted');
     } catch (e) {
+      if (prevDraft) this.drafts[it.id] = prevDraft;
+      this.site.replace(prev);
       this.toast.error(e);
     }
   }
@@ -890,7 +980,7 @@ export class Admin implements OnInit {
     if (!f) return;
     try {
       await this.api.uploadCv(f);
-      await this.site.load(true);
+      this.site.setHasCv(true);
       this.toast.raw('success', 'CV uploaded');
     } catch (err) {
       this.toast.error(err);
@@ -898,10 +988,13 @@ export class Admin implements OnInit {
   }
   async deleteCv() {
     if (!confirm('Remove the CV?')) return;
+    const prev = this.site.content();
+    this.site.setHasCv(false);
     try {
       await this.api.deleteCv();
-      await this.site.load(true);
+      this.toast.raw('success', 'CV removed');
     } catch (e) {
+      this.site.replace(prev);
       this.toast.error(e);
     }
   }
@@ -916,10 +1009,13 @@ export class Admin implements OnInit {
   }
   async removeUser(u: AdminUser) {
     if (!confirm(`Delete ${u.name} (${u.email}) with all comments and messages?`)) return;
+    const prev = this.users();
+    this.users.set(prev.filter((x) => x.id !== u.id));
     try {
       await this.api.deleteUser(u.id);
-      this.users.update((us) => us.filter((x) => x.id !== u.id));
+      this.toast.raw('success', 'User deleted');
     } catch (e) {
+      this.users.set(prev);
       this.toast.error(e);
     }
   }

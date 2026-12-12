@@ -25,7 +25,7 @@ import java.util.UUID;
  */
 @ApplicationScoped
 public class Db {
-    public static final String SCHEMA_VERSION = "2";
+    public static final String SCHEMA_VERSION = "3";
 
     private static final List<String> SCHEMA = List.of(
             """
@@ -108,6 +108,9 @@ public class Db {
                     seeded = rs.next();
                 }
                 if (!seeded) seed(c);
+                try (PreparedStatement ps = c.prepareStatement("DELETE FROM items WHERE kind = 'beyond'")) {
+                    ps.executeUpdate();
+                }
                 try (PreparedStatement ps = c.prepareStatement(
                         "INSERT INTO settings (key, value) VALUES ('schema_version', ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value")) {
                     ps.setString(1, SCHEMA_VERSION);

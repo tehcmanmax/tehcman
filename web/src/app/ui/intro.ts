@@ -17,7 +17,7 @@ const GREETINGS = [
 
 /**
  * Interactive intro: a terminal that types the old tehcman.com greeting, cycles "hello" through
- * the languages I speak, then takes commands. Shown on the first visit; reopen with ` or the >_ button.
+ * the languages I speak, then takes commands. Open with ` or the terminal button in the menu.
  */
 @Component({
   selector: 'app-intro',
@@ -210,7 +210,6 @@ export class Intro implements OnInit, OnDestroy {
         break;
       case 'music':
         this.music.toggle().then(() => {
-          this.prefs.music.set(this.music.playing());
           out(this.music.playing() ? '♪ on' : '♪ off');
         });
         break;
@@ -241,9 +240,6 @@ export class Intro implements OnInit, OnDestroy {
   }
 
   close() {
-    try {
-      localStorage.setItem('intro-seen', '1');
-    } catch {}
     this.closed.emit();
   }
 }

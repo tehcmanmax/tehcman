@@ -6,13 +6,13 @@ Personal website and CMS for Max.
 
 ## Features
 
-- **CMS (`/admin`)** — edit profile settings, CV sections (`experience`, `education`, `project`, `skill`, `language`, `cert`, `beyond`), private admin-only Markdown **personal notes** (`/admin#notes` & `/notes` with read/edit/split preview, pinning, search, tags, `.md` import/export), bilingual Markdown blog posts with live preview, comment moderation, direct-message inbox, contact form inbox, users, live chat moderation, and PDF CV upload.
+- **CMS (`/admin`)** — edit profile settings, CV sections (`experience`, `education`, `project`, `skill`, `language`, `cert`), private admin-only Markdown **personal notes** (`/admin#notes` & `/notes` with read/edit/split preview, pinning, search, tags, `.md` import/export), bilingual Markdown blog posts with live preview, comment moderation, direct-message inbox, contact form inbox, users, live chat moderation, and PDF CV upload.
 - **Accounts & auth** — PBKDF2-SHA256 passwords, `HttpOnly`/`SameSite=Lax` session cookies, CSRF `Origin` checks, rate limits, GDPR/nDSG data export and account deletion.
 - **Comments** — threaded guestbook on `/` and per-post comments on `/blog/:slug`. Signed-in users publish immediately; guest comments queue for review.
 - **Direct messages** — private thread between each signed-in user (`/account`) and admin (`/admin#inbox`), plus a guest contact form.
 - **Live room (`/api/live`)** — real-time cursors on the same page and public chat via WebSockets (Cloudflare Durable Object with Hibernation API; in-memory WebSockets Next in Quarkus).
 - **Interactive terminal intro** — types `System.out.println(greetings);`, cycles greetings across 6 languages, and runs commands (`help`, `whoami`, `about`, `experience`, `projects`, `blog`, `contact`, `cv`, `theme`, `lang`, `music`, `live`, `github`, `clear`, `exit`). Reopen with `` ` `` or `>_`.
-- **UI & extras** — dark/light theme with circular ripple reveal (View Transitions API + CSS fallback), custom dot/ring cursor and spotlight glow, animated `MD` SVG monogram, English & German (`EN`/`DE`), procedural Web Audio lo-fi background music, scroll progress bar and scroll cue, Aura-style toast notifications, ad-blocker detection toast, Buy Me a Coffee button, RSS feed (`/api/rss.xml`), and [Back in time](/time-machine) archive (v1–v3).
+- **UI & extras** — dark/light theme with circular ripple reveal (View Transitions API + CSS fallback), custom dot/ring cursor and spotlight glow, animated `MD` SVG monogram, English & German (`EN`/`DE`), procedural Web Audio lo-fi background music, scroll progress bar and scroll cue, Aura-style toast notifications, ad-blocker detection toast, Buy Me a Coffee button, full-content RSS 2.0 feed for readers and importers (`/rss.xml`, also `/feed.xml` and `/feed`; German: `/rss.xml?lang=de`; rendered HTML in `content:encoded`, tags as `category`), and [Back in time](/time-machine) archive (v1–v3).
 - **Live GitHub repos** — fetched from the GitHub API and cached in the database for 1 hour.
 
 ## Architecture

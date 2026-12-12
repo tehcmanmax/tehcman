@@ -25,6 +25,12 @@ import jakarta.ws.rs.core.Response;
 import jakarta.ws.rs.core.UriInfo;
 import jakarta.ws.rs.ext.Provider;
 import org.eclipse.microprofile.config.inject.ConfigProperty;
+import org.commonmark.Extension;
+import org.commonmark.ext.autolink.AutolinkExtension;
+import org.commonmark.ext.gfm.strikethrough.StrikethroughExtension;
+import org.commonmark.ext.gfm.tables.TablesExtension;
+import org.commonmark.parser.Parser;
+import org.commonmark.renderer.html.HtmlRenderer;
 
 import java.net.URI;
 import java.net.URLEncoder;
@@ -63,7 +69,7 @@ import static dev.tehcman.ApiException.fail;
 public class ApiResource {
     private static final int SESSION_DAYS = 30;
     private static final Set<String> PRIVATE_SETTINGS = Set.of("schema_version", "seeded");
-    private static final Set<String> KINDS = Set.of("experience", "education", "project", "skill", "language", "cert", "beyond");
+    private static final Set<String> KINDS = Set.of("experience", "education", "project", "skill", "language", "cert");
     private static final Pattern EMAIL = Pattern.compile("^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$");
     private static final Pattern SLUG = Pattern.compile("^[a-z0-9]+(-[a-z0-9]+)*$");
     private static final Pattern POST_THREAD = Pattern.compile("^post:([a-z0-9-]{1,80})$");
@@ -527,8 +533,33 @@ public class ApiResource {
     }
 
     // ---------- public content (CMS) ----------
+    private static String weakEtag(String body) {
+        int h1 = 0xdeadbeef;
+        int h2 = 0x41c6ce57;
+        for (int i = 0; i < body.length(); i++) {
+            int ch = body.charAt(i);
+            h1 = (h1 ^ ch) * 0x9e3779b1;
+            h2 = (h2 ^ ch) * 0x5f356495;
+        }
+        h1 = (h1 ^ (h1 >>> 16)) * 0x85ebca6b ^ (h2 ^ (h2 >>> 13)) * 0xc2b2ae35;
+        h2 = (h2 ^ (h2 >>> 16)) * 0x85ebca6b ^ (h1 ^ (h1 >>> 13)) * 0xc2b2ae35;
+        return "W/\"" + Integer.toUnsignedString(h2, 36) + "-" + Integer.toUnsignedString(h1, 36) + "-" + Integer.toString(body.length(), 36) + "\"";
+    }
+
+    private static Response jsonWithEtag(HttpHeaders h, String payload, String cacheControl) {
+        String etag = weakEtag(payload);
+        String inm = h != null ? h.getHeaderString("If-None-Match") : null;
+        if (inm != null && inm.equals(etag) && !cacheControl.contains("no-store")) {
+            return Response.notModified(etag).header("Cache-Control", cacheControl).build();
+        }
+        return Response.ok(payload, MediaType.APPLICATION_JSON)
+                .header("ETag", etag)
+                .header("Cache-Control", cacheControl)
+                .build();
+    }
+
     @GET @Path("/content")
-    public Response content() throws Exception {
+    public Response content(@Context HttpHeaders h) throws Exception {
         try (Connection c = db.open()) {
             Map<String, String> settings = new LinkedHashMap<>();
             try (PreparedStatement ps = c.prepareStatement("SELECT key, value FROM settings");
@@ -539,7 +570,7 @@ public class ApiResource {
                 }
             }
             List<Map<String, Object>> items = new ArrayList<>();
-            try (PreparedStatement ps = c.prepareStatement("SELECT id, kind, sort, data FROM items ORDER BY kind, sort");
+            try (PreparedStatement ps = c.prepareStatement("SELECT id, kind, sort, data FROM items WHERE kind != 'beyond' ORDER BY kind, sort");
                  ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
                     Map<String, Object> row = new LinkedHashMap<>();
@@ -555,7 +586,8 @@ public class ApiResource {
             body.put("settings", settings);
             body.put("items", items);
             body.put("hasCv", hasCv);
-            return Response.ok(body).header("Cache-Control", "public, max-age=30").build();
+            boolean hasSid = h != null && h.getCookies().get("sid") != null;
+            return jsonWithEtag(h, json.writeValueAsString(body), hasSid ? "no-store" : "public, max-age=0, must-revalidate");
         }
     }
 
@@ -574,28 +606,24 @@ public class ApiResource {
     }
 
     @GET @Path("/github")
-    public Response github() throws Exception {
+    public Response github(@Context HttpHeaders h) throws Exception {
         try (Connection c = db.open()) {
             String user = null;
-            try (PreparedStatement ps = c.prepareStatement("SELECT value FROM settings WHERE key = 'github_user'");
+            String cachedVal = null;
+            long cachedExp = 0;
+            try (PreparedStatement ps = c.prepareStatement(
+                    "SELECT s.value AS gh_user, ca.value AS cached, ca.expires_at FROM settings s LEFT JOIN cache ca ON ca.key = 'gh:' || s.value WHERE s.key = 'github_user'");
                  ResultSet rs = ps.executeQuery()) {
-                if (rs.next()) user = rs.getString(1);
+                if (rs.next()) {
+                    user = rs.getString("gh_user");
+                    cachedVal = rs.getString("cached");
+                    cachedExp = rs.getLong("expires_at");
+                }
             }
             if (user == null || user.isBlank()) return Response.ok(Map.of("repos", List.of())).build();
             String key = "gh:" + user;
-            String cachedVal = null;
-            long cachedExp = 0;
-            try (PreparedStatement ps = c.prepareStatement("SELECT value, expires_at FROM cache WHERE key = ?")) {
-                ps.setString(1, key);
-                try (ResultSet rs = ps.executeQuery()) {
-                    if (rs.next()) {
-                        cachedVal = rs.getString("value");
-                        cachedExp = rs.getLong("expires_at");
-                    }
-                }
-            }
             if (cachedVal != null && cachedExp > now()) {
-                return Response.ok(cachedVal, MediaType.APPLICATION_JSON).build();
+                return jsonWithEtag(h, cachedVal, "public, max-age=300, stale-while-revalidate=3600");
             }
             try {
                 HttpRequest req = HttpRequest.newBuilder()
@@ -624,12 +652,12 @@ public class ApiResource {
                         "INSERT INTO cache (key, value, expires_at) VALUES (?, ?, ?) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at")) {
                     ps.setString(1, key);
                     ps.setString(2, value);
-                    ps.setLong(3, now() + 3_600_000L);
+                    ps.setLong(3, now() + 6L * 3_600_000L);
                     ps.executeUpdate();
                 }
-                return Response.ok(value, MediaType.APPLICATION_JSON).build();
+                return jsonWithEtag(h, value, "public, max-age=300, stale-while-revalidate=3600");
             } catch (Exception e) {
-                if (cachedVal != null) return Response.ok(cachedVal, MediaType.APPLICATION_JSON).build();
+                if (cachedVal != null) return jsonWithEtag(h, cachedVal, "public, max-age=60");
                 return Response.ok(Map.of("repos", List.of(), "error", "github_unavailable")).build();
             }
         }
@@ -641,45 +669,91 @@ public class ApiResource {
         return s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;").replace("'", "&apos;");
     }
 
+    private static final List<Extension> MD_EXT =
+            List.of(TablesExtension.create(), StrikethroughExtension.create(), AutolinkExtension.create());
+    private static final Parser MD_PARSER = Parser.builder().extensions(MD_EXT).build();
+    private static final HtmlRenderer MD_HTML = HtmlRenderer.builder().extensions(MD_EXT).build();
+
+    /** Wrap in CDATA; a literal "]]>" inside is split across two sections. */
+    private static String cdata(String s) {
+        return "<![CDATA[" + s.replace("]]>", "]]]]><![CDATA[>") + "]]>";
+    }
+
+    /** Feed readers and importers have no base URL, so root-relative links/images must become absolute. */
+    private static String absolutize(String html, String origin) {
+        return html.replaceAll("(\\s(?:href|src))=([\"'])/(?!/)", "$1=$2" + java.util.regex.Matcher.quoteReplacement(origin) + "/");
+    }
+
+    /** German text when requested and present, otherwise English; never null. */
+    private static String pick(boolean de, String en, String deText) {
+        if (de && deText != null && !deText.isBlank()) return deText;
+        return en != null ? en : "";
+    }
+
+    private static String rfc1123(long ms) {
+        return DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochMilli(ms).atOffset(ZoneOffset.UTC));
+    }
+
+    // Full-content RSS 2.0 feed for readers and importers (dev.to, Medium, Substack, WordPress, Feedly, ...).
+    // ?lang=de serves the German version of each post, falling back to English where no translation exists.
     @GET @Path("/rss.xml")
     @Produces("application/rss+xml; charset=utf-8")
-    public Response rss(@Context HttpHeaders h, @Context UriInfo u) throws SQLException {
+    public Response rss(@Context HttpHeaders h, @Context UriInfo u, @QueryParam("lang") String lang) throws SQLException {
         String origin = originOf(h.getRequestHeaders(), u);
+        boolean de = "de".equals(lang);
         try (Connection c = db.open()) {
-            String siteName = "Max";
-            String tagline = "Notes on building software.";
-            try (PreparedStatement ps = c.prepareStatement("SELECT key, value FROM settings WHERE key IN ('name', 'tagline')");
+            Map<String, String> s = new java.util.HashMap<>();
+            try (PreparedStatement ps = c.prepareStatement("SELECT key, value FROM settings WHERE key IN ('name', 'tagline', 'tagline_de')");
                  ResultSet rs = ps.executeQuery()) {
-                while (rs.next()) {
-                    if ("name".equals(rs.getString(1))) siteName = rs.getString(2);
-                    if ("tagline".equals(rs.getString(1))) tagline = rs.getString(2);
-                }
+                while (rs.next()) s.put(rs.getString(1), rs.getString(2));
             }
+            String siteName = s.getOrDefault("name", "");
+            if (siteName.isBlank()) siteName = "Max";
+            String tagline = pick(de, s.get("tagline"), s.get("tagline_de"));
+            if (tagline.isBlank()) tagline = "Notes on building software.";
+            String channelTitle = siteName + " — " + (de ? "Blog" : "Writing");
             StringBuilder items = new StringBuilder();
+            long lastBuild = 0;
             try (PreparedStatement ps = c.prepareStatement(
-                    "SELECT slug, title, summary, published_at, updated_at FROM posts WHERE status = 'published' ORDER BY published_at DESC LIMIT 30");
+                    "SELECT slug, title, title_de, summary, summary_de, body, body_de, tags, published_at, updated_at "
+                            + "FROM posts WHERE status = 'published' ORDER BY published_at DESC LIMIT 30");
                  ResultSet rs = ps.executeQuery()) {
                 while (rs.next()) {
-                    String link = origin + "/blog/" + rs.getString("slug");
+                    String link = xmlEsc(origin + "/blog/" + rs.getString("slug"));
                     Long pub = nullableLong(rs, "published_at");
-                    long ts = pub != null ? pub : rs.getLong("updated_at");
-                    String rfcDate = DateTimeFormatter.RFC_1123_DATE_TIME.format(Instant.ofEpochMilli(ts).atOffset(ZoneOffset.UTC));
+                    long updated = rs.getLong("updated_at");
+                    lastBuild = Math.max(lastBuild, Math.max(updated, pub != null ? pub : 0));
+                    String body = pick(de, rs.getString("body"), rs.getString("body_de"));
+                    String html = absolutize(MD_HTML.render(MD_PARSER.parse(body)), origin);
                     items.append("    <item>\n")
-                            .append("      <title>").append(xmlEsc(rs.getString("title"))).append("</title>\n")
-                            .append("      <link>").append(xmlEsc(link)).append("</link>\n")
-                            .append("      <guid isPermaLink=\"true\">").append(xmlEsc(link)).append("</guid>\n")
-                            .append("      <pubDate>").append(rfcDate).append("</pubDate>\n")
-                            .append("      <description>").append(xmlEsc(rs.getString("summary"))).append("</description>\n")
+                            .append("      <title>").append(xmlEsc(pick(de, rs.getString("title"), rs.getString("title_de")))).append("</title>\n")
+                            .append("      <link>").append(link).append("</link>\n")
+                            .append("      <guid isPermaLink=\"true\">").append(link).append("</guid>\n")
+                            .append("      <pubDate>").append(rfc1123(pub != null ? pub : updated)).append("</pubDate>\n")
+                            .append("      <dc:creator>").append(xmlEsc(siteName)).append("</dc:creator>\n");
+                    String rawTags = rs.getString("tags");
+                    if (rawTags != null) {
+                        for (String t : rawTags.split(",")) {
+                            if (!t.isBlank()) items.append("      <category>").append(xmlEsc(t.trim())).append("</category>\n");
+                        }
+                    }
+                    items.append("      <description>").append(xmlEsc(pick(de, rs.getString("summary"), rs.getString("summary_de")))).append("</description>\n")
+                            .append("      <content:encoded>").append(cdata(html)).append("</content:encoded>\n")
                             .append("    </item>\n");
                 }
             }
+            if (lastBuild == 0) lastBuild = System.currentTimeMillis();
+            String self = origin + "/rss.xml" + (de ? "?lang=de" : "");
             String xml = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n"
-                    + "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\">\n"
+                    + "<rss version=\"2.0\" xmlns:atom=\"http://www.w3.org/2005/Atom\" xmlns:content=\"http://purl.org/rss/1.0/modules/content/\" xmlns:dc=\"http://purl.org/dc/elements/1.1/\">\n"
                     + "  <channel>\n"
-                    + "    <title>" + xmlEsc(siteName) + " — Writing</title>\n"
+                    + "    <title>" + xmlEsc(channelTitle) + "</title>\n"
                     + "    <link>" + xmlEsc(origin + "/blog") + "</link>\n"
-                    + "    <atom:link href=\"" + xmlEsc(origin + "/api/rss.xml") + "\" rel=\"self\" type=\"application/rss+xml\" />\n"
+                    + "    <atom:link href=\"" + xmlEsc(self) + "\" rel=\"self\" type=\"application/rss+xml\" />\n"
                     + "    <description>" + xmlEsc(tagline) + "</description>\n"
+                    + "    <language>" + (de ? "de" : "en") + "</language>\n"
+                    + "    <lastBuildDate>" + rfc1123(lastBuild) + "</lastBuildDate>\n"
+                    + "    <generator>tehcman</generator>\n"
                     + items
                     + "  </channel>\n"
                     + "</rss>\n";

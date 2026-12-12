@@ -1,5 +1,5 @@
 import { Injectable, computed, inject, signal } from '@angular/core';
-import { Api, Badges, Content, User, errMsg } from './api';
+import { Api, Badges, Content, Item, PostSummary, Repo, User, errMsg } from './api';
 import { I18n, Key } from './i18n';
 
 export type ToastSeverity = 'success' | 'info' | 'warn' | 'error';
@@ -65,41 +65,175 @@ export class Session {
     const b = this.badges();
     return (b.messages ?? 0) + (b.pending ?? 0) + (b.contacts ?? 0);
   });
+  private pending: Promise<void> | null = null;
 
-  async refresh() {
-    try {
-      const r = await this.api.me();
-      this.user.set(r.user);
-      this.badges.set(r.badges ?? {});
-    } catch {
-      this.user.set(null);
-    } finally {
-      this.loaded.set(true);
-    }
+  refresh(force = false) {
+    if (this.pending && !force) return this.pending;
+    const p = this.api
+      .me()
+      .then((r) => {
+        this.user.set(r.user);
+        this.badges.set(r.badges ?? {});
+      })
+      .catch(() => {
+        this.user.set(null);
+      })
+      .finally(() => {
+        this.loaded.set(true);
+        if (this.pending === p) this.pending = null;
+      });
+    this.pending = p;
+    return p;
   }
   set(u: User | null) {
     this.user.set(u);
-    if (u) this.refresh();
+    if (u) this.refresh(true);
     else this.badges.set({});
   }
 }
 
-/** CMS content (settings + items), loaded once and shared. */
+const CONTENT_CACHE_KEY = 'site-content-v1';
+
+function readCachedContent(): Content | null {
+  try {
+    const raw = localStorage.getItem(CONTENT_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Content;
+    if (parsed && typeof parsed.settings === 'object' && Array.isArray(parsed.items)) {
+      return { ...parsed, items: parsed.items.filter((i) => i.kind !== 'beyond') };
+    }
+  } catch {}
+  return null;
+}
+
+function writeCachedContent(c: Content | null) {
+  try {
+    if (c) localStorage.setItem(CONTENT_CACHE_KEY, JSON.stringify(c));
+    else localStorage.removeItem(CONTENT_CACHE_KEY);
+  } catch {}
+}
+
+/** CMS content (settings + items), plus shared posts & GitHub repo caches. */
 @Injectable({ providedIn: 'root' })
 export class Site {
   private api = inject(Api);
-  readonly content = signal<Content | null>(null);
+  readonly content = signal<Content | null>(readCachedContent());
   readonly s = computed(() => this.content()?.settings ?? {});
+  readonly posts = signal<PostSummary[] | null>(null);
+  readonly repos = signal<Repo[] | null>(null);
   private loading: Promise<void> | null = null;
+  private postsLoading: Promise<PostSummary[]> | null = null;
+  private reposLoading: Promise<Repo[]> | null = null;
+  private rev = 0;
 
   load(force = false) {
     if (!this.loading || force) {
-      this.loading = this.api.content().then((c) => this.content.set(c)).catch(() => {
-        this.loading = null;
-      });
+      const startRev = this.rev;
+      const p = this.api
+        .content(force)
+        .then((c) => {
+          if (this.rev !== startRev) return;
+          this.content.set(c);
+          writeCachedContent(c);
+        })
+        .catch(() => {
+          if (this.loading === p) this.loading = null;
+        });
+      this.loading = p;
     }
     return this.loading;
   }
+
+  replace(c: Content | null) {
+    this.rev++;
+    this.content.set(c);
+    writeCachedContent(c);
+  }
+
+  removeItem(id: string) {
+    const cur = this.content();
+    if (!cur) return;
+    this.replace({ ...cur, items: cur.items.filter((i) => i.id !== id) });
+  }
+
+  upsertItem(item: Item) {
+    const cur = this.content();
+    if (!cur) return;
+    const idx = cur.items.findIndex((i) => i.id === item.id);
+    const items = idx >= 0 ? cur.items.map((i) => (i.id === item.id ? item : i)) : [...cur.items, item];
+    this.replace({ ...cur, items });
+  }
+
+  patchSettings(settings: Record<string, string>) {
+    const cur = this.content();
+    if (!cur) return;
+    this.replace({ ...cur, settings: { ...cur.settings, ...settings } });
+  }
+
+  setHasCv(hasCv: boolean) {
+    const cur = this.content();
+    if (!cur) return;
+    this.replace({ ...cur, hasCv });
+  }
+
+  loadPosts(force = false): Promise<PostSummary[]> {
+    if (!force && this.posts() !== null) return Promise.resolve(this.posts()!);
+    if (!this.postsLoading || force) {
+      const p = this.api
+        .posts()
+        .then((r) => {
+          this.posts.set(r.posts);
+          return r.posts;
+        })
+        .catch(() => this.posts() ?? [])
+        .finally(() => {
+          if (this.postsLoading === p) this.postsLoading = null;
+        });
+      this.postsLoading = p;
+    }
+    return this.postsLoading;
+  }
+
+  invalidatePosts() {
+    this.posts.set(null);
+    this.postsLoading = null;
+  }
+
+  loadRepos(): Promise<Repo[]> {
+    if (this.repos() !== null) return Promise.resolve(this.repos()!);
+    if (!this.reposLoading) {
+      const p = (async () => {
+        try {
+          const r = await this.api.github();
+          if (r.repos.length) {
+            this.repos.set(r.repos);
+            return r.repos;
+          }
+          const user = this.s()['github_user'] || 'tehcmanmax';
+          const gh = await fetch(`https://api.github.com/users/${encodeURIComponent(user)}/repos?sort=pushed&per_page=30`, {
+            headers: { Accept: 'application/vnd.github+json' },
+          });
+          if (gh.ok) {
+            const list = ((await gh.json()) as any[])
+              .filter((x) => !x.fork && !x.archived)
+              .slice(0, 8)
+              .map((x) => ({ name: x.name, description: x.description, url: x.html_url, stars: x.stargazers_count, language: x.language, pushedAt: x.pushed_at }));
+            this.repos.set(list);
+            return list;
+          }
+        } catch {
+          /* GitHub feed is optional */
+        }
+        this.repos.set([]);
+        return [];
+      })().finally(() => {
+        if (this.reposLoading === p) this.reposLoading = null;
+      });
+      this.reposLoading = p;
+    }
+    return this.reposLoading;
+  }
+
   items<T = any>(kind: string) {
     return (this.content()?.items ?? []).filter((i) => i.kind === kind).sort((a, b) => a.sort - b.sort) as { id: string; kind: string; sort: number; data: T }[];
   }
@@ -184,8 +318,7 @@ export function pref(key: string, fallback: boolean) {
 @Injectable({ providedIn: 'root' })
 export class Prefs {
   readonly live = pref('pref-live', true);
-  readonly music = pref('pref-music', false);
-  readonly cursor = pref('pref-cursor', true);
+  readonly rain = pref('pref-rain', true);
 }
 
 /** App-shell UI state shared across routes. */

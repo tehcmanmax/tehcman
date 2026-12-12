@@ -1,6 +1,7 @@
 import { inject } from '@angular/core';
 import { CanActivateFn, Router, Routes } from '@angular/router';
 import { Session } from './core/stores';
+import { Home } from './pages/home';
 
 const signedIn: CanActivateFn = async (_r, state) => {
   const s = inject(Session);
@@ -24,9 +25,9 @@ const adminNotesRedirect: CanActivateFn = async () => {
 };
 
 export const routes: Routes = [
-  { path: '', title: 'Max — software engineer', loadComponent: () => import('./pages/home').then((m) => m.Home) },
+  { path: '', title: 'Max — software engineer', component: Home },
   { path: 'blog', title: 'Writing — Max', loadComponent: () => import('./pages/pages').then((m) => m.Blog) },
-  { path: 'blog/:slug', loadComponent: () => import('./pages/pages').then((m) => m.PostPage) },
+  { path: 'blog/:slug', loadComponent: () => import('./pages/post').then((m) => m.PostPage) },
   { path: 'login', title: 'Log in — Max', loadComponent: () => import('./pages/pages').then((m) => m.Login) },
   { path: 'account', title: 'Account — Max', canActivate: [signedIn], loadComponent: () => import('./pages/pages').then((m) => m.Account) },
   { path: 'admin', title: 'Admin — Max', canActivate: [adminOnly], loadComponent: () => import('./pages/admin').then((m) => m.Admin) },
