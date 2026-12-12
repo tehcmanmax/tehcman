@@ -8,6 +8,7 @@ Personal website and CMS for Max.
 
 - **CMS (`/admin`)** — edit profile settings, CV sections (`experience`, `education`, `project`, `skill`, `language`, `cert`), private admin-only Markdown **personal notes** (`/admin#notes` & `/notes` with read/edit/split preview, pinning, search, tags, `.md` import/export), bilingual Markdown blog posts with live preview, comment moderation, direct-message inbox, contact form inbox, users, live chat moderation, and PDF CV upload.
 - **Accounts & auth** — PBKDF2-SHA256 passwords, `HttpOnly`/`SameSite=Lax` session cookies, CSRF `Origin` checks, rate limits, GDPR/nDSG data export and account deletion.
+- **Photo gallery (“Away from the keyboard”)** — personal travel and activity photos on `/` (`#life`): a swipeable, scroll-snapping strip with a full-screen viewer (swipe, arrow keys, Esc). Managed in `/admin#content` → *Photos*: multi-file upload, resized to WebP in the browser with EXIF/GPS stripped, bilingual place and caption, sort order. Stored in the database (`photo` items + `files`), served from `/api/photos/:id` with immutable caching.
 - **Comments** — threaded guestbook on `/` and per-post comments on `/blog/:slug`. Signed-in users publish immediately; guest comments queue for review.
 - **Direct messages** — private thread between each signed-in user (`/account`) and admin (`/admin#inbox`), plus a guest contact form.
 - **Live room (`/api/live`)** — real-time cursors on the same page and public chat via WebSockets (Cloudflare Durable Object with Hibernation API; in-memory WebSockets Next in Quarkus).

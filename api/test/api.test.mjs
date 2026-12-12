@@ -268,6 +268,32 @@ test('CV upload accepts PDFs only', async () => {
   assert.equal((await guest.get('/content')).data.hasCv, false);
 });
 
+test('gallery photos: admin uploads images, anyone can view them', async () => {
+  const jpeg = new Uint8Array(400);
+  jpeg.set([0xff, 0xd8, 0xff, 0xe0]);
+  // Uploads need an existing photo item.
+  assert.equal((await admin.req('PUT', '/admin/photos/nope', jpeg, { headers: { 'Content-Type': 'image/jpeg' } })).status, 404);
+  const made = await admin.post('/admin/items', { kind: 'photo', data: { place: 'Zermatt', date: '2025', caption: 'Hike', w: 4, h: 3, v: 1 } });
+  assert.equal(made.status, 201);
+  const id = made.data.item.id;
+  assert.equal((await alice.req('PUT', `/admin/photos/${id}`, jpeg, { headers: { 'Content-Type': 'image/jpeg' } })).status, 403);
+  const notImage = new TextEncoder().encode('<svg>'.repeat(40));
+  assert.equal((await admin.req('PUT', `/admin/photos/${id}`, notImage, { headers: { 'Content-Type': 'image/jpeg' } })).status, 400);
+  assert.equal((await admin.req('PUT', `/admin/photos/${id}`, jpeg, { headers: { 'Content-Type': 'image/jpeg' } })).status, 200);
+  assert.equal((await admin.req('PUT', `/admin/photos/${id}?s=t`, jpeg, { headers: { 'Content-Type': 'image/jpeg' } })).status, 200);
+  const c = await guest.get('/content?fresh=1');
+  assert.ok(c.data.items.some((i) => i.id === id && i.kind === 'photo' && i.data.place === 'Zermatt'));
+  for (const q of ['?v=1', '?s=t&v=1']) {
+    const r = await fetch(`${BASE}/api/photos/${id}${q}`);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'image/jpeg');
+    assert.match(r.headers.get('cache-control') ?? '', /immutable/);
+    assert.equal((await r.arrayBuffer()).byteLength, 400);
+  }
+  assert.equal((await admin.del('/admin/items/' + id)).status, 200);
+  assert.equal((await fetch(`${BASE}/api/photos/${id}?v=1`)).status, 404, 'deleting the item drops its images');
+});
+
 test('live room: cursors and chat', { skip: !!process.env.SKIP_LIVE }, async () => {
   const wsUrl = BASE.replace(/^http/, 'ws') + '/api/live?page=/';
   const open = (headers = {}) =>

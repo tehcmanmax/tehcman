@@ -378,6 +378,32 @@ app.get('/cv', async (c) => {
   });
 });
 
+// Gallery images. URLs carry ?v=<upload time>, so a replaced photo gets a new URL and the
+// old one can be cached forever.
+const PHOTO_FULL_MAX = 1_500_000;
+const PHOTO_THUMB_MAX = 400_000;
+const photoFile = (id: string, thumb: boolean) => `photo:${id}${thumb ? ':t' : ''}`;
+function imageMime(b: Uint8Array): string | null {
+  if (b[0] === 0xff && b[1] === 0xd8 && b[2] === 0xff) return 'image/jpeg';
+  if (b[0] === 0x89 && b[1] === 0x50 && b[2] === 0x4e && b[3] === 0x47) return 'image/png';
+  const ascii = (from: number, to: number) => String.fromCharCode(...b.subarray(from, to));
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WEBP') return 'image/webp';
+  return null;
+}
+app.get('/photos/:id', async (c) => {
+  const f = await c.env.DB.prepare(`SELECT mime, data FROM files WHERE name = ?`)
+    .bind(photoFile(c.req.param('id'), c.req.query('s') === 't'))
+    .first<{ mime: string; data: ArrayBuffer }>();
+  if (!f) fail(404, 'not_found', 'No such photo.');
+  return new Response(new Uint8Array(f!.data as ArrayBuffer), {
+    headers: {
+      'Content-Type': f!.mime,
+      'Cache-Control': c.req.query('v') ? 'public, max-age=31536000, immutable' : 'public, max-age=300',
+      'X-Content-Type-Options': 'nosniff',
+    },
+  });
+});
+
 // Live data from the GitHub API, cached in D1 for 6 hours so we stay far below GitHub's limits.
 app.get('/github', async (c) => {
   const row = await c.env.DB.prepare(
@@ -1009,7 +1035,7 @@ admin.put('/settings', async (c) => {
   return c.json({ ok: true, updated: stmts.length });
 });
 
-const KINDS = new Set(['experience', 'education', 'project', 'skill', 'language', 'cert']);
+const KINDS = new Set(['experience', 'education', 'project', 'skill', 'language', 'cert', 'photo']);
 admin.post('/items', async (c) => {
   const b = await body(c);
   if (!KINDS.has(b.kind)) fail(400, 'invalid', 'Unknown kind.');
@@ -1041,7 +1067,12 @@ admin.put('/items/:id', async (c) => {
   return c.json({ ok: true });
 });
 admin.delete('/items/:id', async (c) => {
-  await c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(c.req.param('id')).run();
+  const id = c.req.param('id');
+  await c.env.DB.batch([
+    c.env.DB.prepare(`DELETE FROM items WHERE id = ?`).bind(id),
+    // Photo items own two image files; drop them with the item.
+    c.env.DB.prepare(`DELETE FROM files WHERE name IN (?, ?)`).bind(photoFile(id, false), photoFile(id, true)),
+  ]);
   await purgeEdge(c, 'content');
   return c.json({ ok: true });
 });
@@ -1061,6 +1092,26 @@ admin.put('/cv', async (c) => {
 admin.delete('/cv', async (c) => {
   await c.env.DB.prepare(`DELETE FROM files WHERE name = 'cv'`).run();
   await purgeEdge(c, 'content');
+  return c.json({ ok: true });
+});
+
+// Gallery photos: metadata is a `photo` item, the image bytes live in `files`.
+// The admin page resizes in the browser and uploads a full image and a thumbnail.
+admin.put('/photos/:id', async (c) => {
+  const id = c.req.param('id');
+  const thumb = c.req.query('s') === 't';
+  const buf = await c.req.arrayBuffer();
+  const max = thumb ? PHOTO_THUMB_MAX : PHOTO_FULL_MAX;
+  if (buf.byteLength < 100 || buf.byteLength > max) fail(400, 'invalid', `Image must be under ${Math.round(max / 1000)} KB.`);
+  const mime = imageMime(new Uint8Array(buf, 0, 12));
+  if (!mime) fail(400, 'invalid', 'Only JPEG, PNG or WebP images.');
+  const item = await c.env.DB.prepare(`SELECT 1 FROM items WHERE id = ? AND kind = 'photo'`).bind(id).first();
+  if (!item) fail(404, 'not_found', 'Photo not found.');
+  await c.env.DB.prepare(
+    `INSERT INTO files (name, mime, data, updated_at) VALUES (?, ?, ?, ?) ON CONFLICT(name) DO UPDATE SET mime = excluded.mime, data = excluded.data, updated_at = excluded.updated_at`,
+  )
+    .bind(photoFile(id, thumb), mime, new Uint8Array(buf), now())
+    .run();
   return c.json({ ok: true });
 });
 
