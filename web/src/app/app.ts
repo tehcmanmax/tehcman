@@ -1,4 +1,5 @@
 import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnInit, effect, inject, signal, untracked, viewChild } from '@angular/core';
+import { ViewportScroller } from '@angular/common';
 import { NavigationEnd, Router, RouterOutlet } from '@angular/router';
 import { filter } from 'rxjs';
 import { ToastHost } from './ui/toast';
@@ -7,26 +8,22 @@ import { Live } from './core/live';
 import { Music } from './core/music';
 import { Prefs, Session, Shell, Site, Toast } from './core/stores';
 import { Topbar } from './ui/chrome';
-import { Cursor, LiveChat, LiveCursors } from './ui/fx';
+import { LiveChat, LiveCursors } from './ui/fx';
 import { Icon } from './ui/icon';
 import { Intro } from './ui/intro';
 
 @Component({
   selector: 'app-root',
-  imports: [RouterOutlet, ToastHost, TPipe, Topbar, Cursor, LiveCursors, LiveChat, Intro, Icon],
+  imports: [RouterOutlet, ToastHost, TPipe, Topbar, LiveCursors, LiveChat, Intro, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
     <a href="#content" class="sr-only z-[200] rounded-md bg-accent px-4 py-2 font-semibold text-bg focus:not-sr-only focus:fixed focus:left-4 focus:top-4">
       {{ 'nav.skip' | t }}
     </a>
     <div #bar class="fixed inset-x-0 top-0 z-[70] h-0.5 origin-left bg-accent will-change-transform" style="transform: scaleX(0)" aria-hidden="true"></div>
-    <app-cursor />
-    @if (!isHome()) {
-      <app-topbar />
-    }
-    <div class="relative z-10">
-      <router-outlet />
-    </div>
+    <app-topbar />
+    <div class="rain" aria-hidden="true" [class.paused]="hidden() || !prefs.rain.get()" (document:visibilitychange)="updateVisibility()"></div>
+    <router-outlet />
     <app-live-cursors />
     <app-live-chat />
     @if (showTop()) {
@@ -53,20 +50,25 @@ export class App implements OnInit {
   private session = inject(Session);
   private site = inject(Site);
   private live = inject(Live);
-  private prefs = inject(Prefs);
+  readonly prefs = inject(Prefs);
   private music = inject(Music);
   private toast = inject(Toast);
   private i18n = inject(I18n);
   private bar = viewChild<ElementRef<HTMLElement>>('bar');
   shell = inject(Shell);
 
-  isHome = signal(location.pathname === '/');
+  hidden = signal(document.hidden);
+  updateVisibility() { this.hidden.set(document.hidden); }
   showTop = signal(false);
   private path = location.pathname;
   private liveReady = false;
   private scrollRaf = 0;
 
   constructor() {
+    inject(ViewportScroller).setOffset([0, 88]);
+    effect(() => {
+      document.documentElement.classList.toggle('on-air', this.music.playing());
+    });
     // Live room follows the preference, the current page and the logged-in identity.
     // Defer the initial WebSocket handshake until idle so it doesn't compete with first paint.
     effect(() => {
@@ -119,7 +121,6 @@ export class App implements OnInit {
 
     this.router.events.pipe(filter((e) => e instanceof NavigationEnd)).subscribe((e) => {
       this.path = (e as NavigationEnd).urlAfterRedirects.split(/[?#]/)[0];
-      this.isHome.set(this.path === '/');
       this.live.setPage(this.path);
       const el = this.bar()?.nativeElement;
       if (el) el.style.transform = 'scaleX(0)';
@@ -150,30 +151,13 @@ export class App implements OnInit {
           this.zone.run(() => this.shell.intro.update((v) => !v));
         }
       });
-      // Browsers block audio until a gesture: resume music on the first click if it was on last time.
-      if (this.prefs.music.get()) {
-        const resume = () => {
-          this.music.start();
-          window.removeEventListener('pointerdown', resume);
-          window.removeEventListener('keydown', resume);
-        };
-        window.addEventListener('pointerdown', resume);
-        window.addEventListener('keydown', resume);
-      }
     });
-
-    // Interactive intro on the first visit to the home page.
-    let seen = false;
-    try {
-      seen = localStorage.getItem('intro-seen') === '1';
-    } catch {}
-    if (!seen && location.pathname === '/' && !navigator.webdriver) this.shell.intro.set(true);
 
     setTimeout(() => this.detectAdblock(), 2500);
   }
 
   top() {
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+    window.scrollTo({ top: 0 });
   }
 
   /** Classic bait element: ad blockers hide anything that looks like an ad slot. */

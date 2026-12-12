@@ -1,184 +1,9 @@
-import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, OnInit, computed, effect, inject, signal, viewChild } from '@angular/core';
+import { ChangeDetectionStrategy, Component, ElementRef, NgZone, OnDestroy, OnInit, effect, inject, signal, viewChild } from '@angular/core';
 import { Api } from '../core/api';
 import { TPipe } from '../core/i18n';
 import { Live } from '../core/live';
-import { Prefs, Session } from '../core/stores';
+import { Session } from '../core/stores';
 import { Icon } from './icon';
-
-const finePointer = () => window.matchMedia('(pointer: fine)').matches && !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
-
-/**
- * Custom cursor (dot + trailing ring that swells over links) and the soft spotlight that follows it.
- * Runs outside Angular change detection with an on-demand RAF loop that sleeps at 0% CPU when idle.
- */
-@Component({
-  selector: 'app-cursor',
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <div class="spot" #spot aria-hidden="true"></div>
-    @if (on()) {
-      <div class="ring" #ring aria-hidden="true"></div>
-      <div class="dot" #dot aria-hidden="true"></div>
-    }
-  `,
-  styles: `
-    .spot {
-      pointer-events: none;
-      position: fixed;
-      inset: 0;
-      z-index: 0;
-      background: radial-gradient(600px circle at var(--mx, 50%) var(--my, -20%), var(--glow), transparent 80%);
-    }
-    .dot,
-    .ring {
-      pointer-events: none;
-      position: fixed;
-      left: 0;
-      top: 0;
-      z-index: 9999;
-      border-radius: 9999px;
-      opacity: 0;
-      will-change: transform;
-      transition: opacity 0.2s;
-    }
-    .dot {
-      width: 6px;
-      height: 6px;
-      margin: -3px 0 0 -3px;
-      background: var(--accent);
-    }
-    .ring {
-      width: 34px;
-      height: 34px;
-      margin: -17px 0 0 -17px;
-      border: 1.5px solid var(--accent);
-      scale: 1;
-      transition:
-        opacity 0.2s,
-        scale 0.2s,
-        background 0.2s;
-    }
-    .ring.hover {
-      scale: 1.58;
-      background: var(--accent-soft);
-    }
-    .ring.down {
-      scale: 0.7;
-    }
-  `,
-})
-export class Cursor implements OnInit, OnDestroy {
-  private zone = inject(NgZone);
-  private prefs = inject(Prefs);
-  private live = inject(Live);
-  on = computed(() => this.prefs.cursor.get() && finePointer());
-  private spot = viewChild<ElementRef<HTMLElement>>('spot');
-  private ring = viewChild<ElementRef<HTMLElement>>('ring');
-  private dot = viewChild<ElementRef<HTMLElement>>('dot');
-  private x = -100;
-  private y = -100;
-  private rx = -100;
-  private ry = -100;
-  private spotDirty = false;
-  private raf = 0;
-  private visible = false;
-  private docWidth = Math.max(1, document.documentElement.scrollWidth || window.innerWidth);
-  private lastTarget: EventTarget | null = null;
-
-  constructor() {
-    effect(() => document.documentElement.classList.toggle('custom-cursor', this.on()));
-  }
-
-  ngOnInit() {
-    this.zone.runOutsideAngular(() => {
-      window.addEventListener('pointermove', this.move, { passive: true });
-      window.addEventListener('pointerdown', this.down, { passive: true });
-      window.addEventListener('pointerup', this.up, { passive: true });
-      window.addEventListener('resize', this.onResize, { passive: true });
-      document.addEventListener('pointerleave', this.leave);
-    });
-  }
-
-  ngOnDestroy() {
-    window.removeEventListener('pointermove', this.move);
-    window.removeEventListener('pointerdown', this.down);
-    window.removeEventListener('pointerup', this.up);
-    window.removeEventListener('resize', this.onResize);
-    document.removeEventListener('pointerleave', this.leave);
-    cancelAnimationFrame(this.raf);
-    document.documentElement.classList.remove('custom-cursor');
-  }
-
-  private onResize = () => {
-    this.docWidth = Math.max(1, document.documentElement.scrollWidth || window.innerWidth);
-  };
-
-  private schedule() {
-    if (!this.raf) this.raf = requestAnimationFrame(this.tick);
-  }
-
-  private move = (e: PointerEvent) => {
-    if (e.pointerType !== 'mouse') return;
-    this.x = e.clientX;
-    this.y = e.clientY;
-    this.spotDirty = true;
-    this.live.cursor(e.pageX / this.docWidth, e.pageY);
-    if (!this.visible) {
-      this.visible = true;
-      this.rx = this.x;
-      this.ry = this.y;
-      this.setOpacity('1');
-    }
-    if (e.target !== this.lastTarget) {
-      this.lastTarget = e.target;
-      const t = e.target as HTMLElement | null;
-      const interactive = !!t?.closest?.('a, button, [role=button], label, select, summary, .cursor-hover');
-      this.ring()?.nativeElement.classList.toggle('hover', interactive);
-    }
-    this.schedule();
-  };
-  private down = () => this.ring()?.nativeElement.classList.add('down');
-  private up = () => this.ring()?.nativeElement.classList.remove('down');
-  private leave = () => {
-    this.visible = false;
-    this.lastTarget = null;
-    this.setOpacity('0');
-  };
-  private setOpacity(o: string) {
-    const r = this.ring()?.nativeElement;
-    const d = this.dot()?.nativeElement;
-    if (r) r.style.opacity = o;
-    if (d) d.style.opacity = o;
-  }
-
-  private tick = () => {
-    this.raf = 0;
-    if (this.spotDirty) {
-      this.spotDirty = false;
-      const s = this.spot()?.nativeElement;
-      if (s) {
-        s.style.setProperty('--mx', `${this.x}px`);
-        s.style.setProperty('--my', `${this.y}px`);
-      }
-    }
-    const d = this.dot()?.nativeElement;
-    const r = this.ring()?.nativeElement;
-    if (!d && !r) return;
-    const dx = this.x - this.rx;
-    const dy = this.y - this.ry;
-    const settling = Math.abs(dx) > 0.15 || Math.abs(dy) > 0.15;
-    if (settling) {
-      this.rx += dx * 0.22;
-      this.ry += dy * 0.22;
-    } else {
-      this.rx = this.x;
-      this.ry = this.y;
-    }
-    if (d) d.style.transform = `translate3d(${this.x}px, ${this.y}px, 0)`;
-    if (r) r.style.transform = `translate3d(${this.rx}px, ${this.ry}px, 0)`;
-    if (settling && this.visible) this.schedule();
-  };
-}
 
 /** Other visitors' cursors, drawn where they are on the same page. */
 @Component({
@@ -205,6 +30,19 @@ export class LiveCursors implements OnInit, OnDestroy {
   private zone = inject(NgZone);
   live = inject(Live);
   width = signal(document.documentElement.scrollWidth);
+
+  constructor() {
+    // Only the existing shared live room needs mouse positions.
+    effect((cleanup) => {
+      if (!this.live.connected() || this.live.online() < 2) return;
+      const move = (event: PointerEvent) => {
+        if (event.pointerType === 'mouse') this.live.cursor(event.pageX / Math.max(1, this.width()), event.pageY);
+      };
+      this.zone.runOutsideAngular(() => window.addEventListener('pointermove', move, { passive: true }));
+      cleanup(() => window.removeEventListener('pointermove', move));
+    });
+  }
+
   private onResize = () => {
     const w = document.documentElement.scrollWidth;
     if (w !== this.width()) this.zone.run(() => this.width.set(w));

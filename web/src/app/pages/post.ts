@@ -71,7 +71,7 @@ export class PostPage {
         .then((r) => {
           this.post.set(r.post);
           this.title.setTitle(`${r.post.title} — Max`);
-          if (r.post.status === 'published') this.api.view(slug).then((v) => this.views.set(v.views)).catch(() => {});
+          if (r.post.status === 'published' && !document.querySelector('meta[name=preview][content=read-only]')) this.api.view(slug).then((v) => this.views.set(v.views)).catch(() => {});
         })
         .catch(() => this.missing.set(true));
     });

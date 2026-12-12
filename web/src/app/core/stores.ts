@@ -318,8 +318,7 @@ export function pref(key: string, fallback: boolean) {
 @Injectable({ providedIn: 'root' })
 export class Prefs {
   readonly live = pref('pref-live', true);
-  readonly music = pref('pref-music', false);
-  readonly cursor = pref('pref-cursor', true);
+  readonly rain = pref('pref-rain', true);
 }
 
 /** App-shell UI state shared across routes. */

@@ -32,6 +32,7 @@ export class Live {
   chatOpen = false;
 
   enable(page: string) {
+    if (document.querySelector('meta[name=preview][content=read-only]')) return;
     this.page = page;
     this.wanted = true;
     if (!this.ws) this.connect();

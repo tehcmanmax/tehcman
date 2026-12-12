@@ -1,61 +1,10 @@
 import { ChangeDetectionStrategy, Component, computed, inject, signal } from '@angular/core';
-import { RouterLink, RouterLinkActive } from '@angular/router';
+import { RouterLink } from '@angular/router';
 import { I18n, TPipe } from '../core/i18n';
 import { Music } from '../core/music';
 import { Prefs, Session, Shell, Site, Theme, Toast } from '../core/stores';
 import { Icon } from './icon';
 import { Logo } from './logo';
-
-/** Row of toggles: theme (ripple), language, music, live room, terminal. */
-@Component({
-  selector: 'app-controls',
-  imports: [TPipe, Icon],
-  changeDetection: ChangeDetectionStrategy.OnPush,
-  template: `
-    <div class="flex flex-wrap items-center gap-1">
-      <button class="icon-btn" (click)="theme.toggle($event)" [attr.aria-label]="'ctl.theme' | t" [title]="'ctl.theme' | t">
-        <app-icon [name]="theme.dark() ? 'sun' : 'moon'" />
-      </button>
-      <button class="icon-btn !w-auto px-2 font-mono text-xs font-bold" (click)="i18n.toggle()" [attr.aria-label]="'ctl.lang' | t" [title]="'ctl.lang' | t">
-        {{ i18n.lang() === 'de' ? 'EN' : 'DE' }}
-      </button>
-      <button class="icon-btn" (click)="toggleMusic()" [attr.aria-pressed]="music.playing()" [attr.aria-label]="'ctl.music' | t" [title]="'ctl.music' | t">
-        <app-icon name="music" />
-        @if (music.playing()) {
-          <span class="sr-only">on</span>
-        }
-      </button>
-      <button class="icon-btn" (click)="toggleLive()" [attr.aria-pressed]="prefs.live.get()" [attr.aria-label]="'ctl.live' | t" [title]="'ctl.live' | t">
-        <app-icon name="live" />
-      </button>
-      <button class="icon-btn hidden sm:inline-grid" (click)="prefs.cursor.set(!prefs.cursor.get())" [attr.aria-pressed]="prefs.cursor.get()" [attr.aria-label]="'ctl.cursor' | t" [title]="'ctl.cursor' | t">
-        <app-icon name="pointer" />
-      </button>
-      <button class="icon-btn" (click)="shell.intro.set(true)" [attr.aria-label]="'ctl.terminal' | t" [title]="('ctl.terminal' | t) + ' ( \` )'">
-        <app-icon name="terminal" />
-      </button>
-    </div>
-  `,
-})
-export class Controls {
-  theme = inject(Theme);
-  i18n = inject(I18n);
-  music = inject(Music);
-  prefs = inject(Prefs);
-  private toast = inject(Toast);
-  shell = inject(Shell);
-
-  async toggleMusic() {
-    await this.music.toggle();
-    this.prefs.music.set(this.music.playing());
-    this.toast.info(this.music.playing() ? 'music.on' : 'music.off', undefined, 2500);
-  }
-  toggleLive() {
-    const on = !this.prefs.live.get();
-    this.prefs.live.set(on);
-    if (!on) this.toast.info('live.off', undefined, 2500);
-  }
-}
 
 /** Social links. */
 @Component({
@@ -245,28 +194,74 @@ export class AccountLink {
   session = inject(Session);
 }
 
-/** Compact top bar for every page except the home page. */
 @Component({
   selector: 'app-topbar',
-  imports: [RouterLink, RouterLinkActive, TPipe, Logo, Controls, AccountLink, Icon],
+  imports: [RouterLink, TPipe, Logo, AccountLink, Icon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <header class="sticky top-0 z-40 border-b border-line/60 bg-bg/80 backdrop-blur">
-      <div class="mx-auto flex max-w-5xl items-center gap-3 px-4 py-2.5 sm:px-6">
-        <a routerLink="/" class="flex items-center gap-2.5 font-bold text-ink" aria-label="Home">
-          <app-logo [size]="34" />
-          <span class="hidden sm:inline">{{ site.s()['short_name'] || 'Max' }}</span>
+    <header class="masthead">
+      <div class="wrap toolbar">
+        <a class="wordmark" routerLink="/" fragment="top" aria-label="tehcman">
+          <app-logo />tehcman
         </a>
-        <nav class="ml-2 flex items-center gap-1 text-sm">
-          <a routerLink="/blog" routerLinkActive="!text-accent" class="rounded-md px-2.5 py-1.5 text-ink-soft hover:text-accent">{{ 'nav.blog' | t }}</a>
-          @if (session.isAdmin()) {
-            <a routerLink="/admin" fragment="notes" class="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 text-ink-soft hover:text-accent">
-              <app-icon name="lock" [size]="13" /> Notes
-            </a>
+        <nav class="wide-nav" [attr.aria-label]="'nav.home' | t">
+          @for (section of sections; track section) {
+            <a routerLink="/" [fragment]="section.id">{{ section.label | t }}</a>
           }
+          <a routerLink="/blog">{{ 'nav.blog' | t }}</a>
+          <a routerLink="/" fragment="contact">{{ 'nav.contact' | t }}</a>
         </nav>
-        <div class="ml-auto flex items-center gap-1">
-          <app-controls class="hidden md:block" />
+        <div class="header-actions">
+          <button class="radio" (click)="music.toggle()" [attr.aria-pressed]="music.playing()" [attr.aria-busy]="music.pending()"
+            [title]="i18n.isDe() ? 'Lo-Fi-Radio umschalten' : 'Toggle lo-fi radio'">
+            <span class="waveform" aria-hidden="true">
+              @for (height of [6,13,19,10,16,8,4]; track $index) {
+                <i [style.height.px]="height" [style.animation-delay.ms]="-$index * 147"></i>
+              }
+            </span>
+            Radio
+            <svg width="12" height="12" viewBox="0 0 12 12" fill="currentColor" aria-hidden="true">
+              @if (music.playing() || music.pending()) {
+                <path d="M1 1h3.4v10H1zm6.6 0H11v10H7.6z" />
+              } @else {
+                <path d="M2 1Q2 0 3 .6l8 4.7q1 .7 0 1.4l-8 4.7Q2 12 2 11z" />
+              }
+            </svg>
+          </button>
+          <button class="menu-toggle" popovertarget="site-menu" [attr.aria-label]="i18n.isDe() ? 'Menü' : 'Menu'">
+            <app-icon name="menu" [size]="26" [stroke]="1.7"/>
+          </button>
+        </div>
+        <div #menu id="site-menu" popover="auto" (click)="closeLink($event, menu)">
+          <nav class="compact-nav">
+            @for (section of sections; track section) {
+              <a routerLink="/" [fragment]="section.id">{{ section.label | t }}</a>
+            }
+            <a routerLink="/blog">{{ 'nav.blog' | t }}</a>
+            <a routerLink="/" fragment="contact">{{ 'nav.contact' | t }}</a>
+          </nav>
+          <a routerLink="/" fragment="guestbook">{{ 'nav.guestbook' | t }}</a>
+          <a routerLink="/time-machine">{{ 'footer.time' | t }}</a>
+          @if (session.isAdmin()) { <a routerLink="/admin" fragment="notes">Notes</a> }
+          <div class="menu-tools">
+            <button class="icon-btn" [disabled]="music.playing()" (click)="theme.toggle($event)" [attr.aria-label]="'ctl.theme' | t" [title]="'ctl.theme' | t">
+              <app-icon [name]="theme.dark() ? 'sun' : 'moon'" />
+            </button>
+            <button class="icon-btn font-mono text-sm" (click)="i18n.toggle()" [attr.aria-label]="'ctl.lang' | t" [title]="'ctl.lang' | t">
+              {{ i18n.isDe() ? 'EN' : 'DE' }}
+            </button>
+            <button class="icon-btn" (click)="toggleLive()" [attr.aria-pressed]="prefs.live.get()" [attr.aria-label]="'ctl.live' | t" [title]="'ctl.live' | t">
+              <app-icon name="live" />
+            </button>
+            <button class="icon-btn" (click)="menu.hidePopover(); shell.intro.set(true)" [attr.aria-label]="'ctl.terminal' | t" [title]="'ctl.terminal' | t">
+              <app-icon name="terminal" />
+            </button>
+          </div>
+          @if (music.playing()) {
+            <button class="rain-control" role="switch" [attr.aria-checked]="prefs.rain.get()" (click)="prefs.rain.set(!prefs.rain.get())">
+              {{ 'ctl.rain' | t }} <span aria-hidden="true"></span>
+            </button>
+          }
           <app-account-link />
         </div>
       </div>
@@ -274,7 +269,22 @@ export class AccountLink {
   `,
 })
 export class Topbar {
-  site = inject(Site);
+  readonly sections = [{id:'projects',label:'nav.projects'},{id:'about',label:'nav.about'},{id:'experience',label:'nav.experience'}] as const;
   session = inject(Session);
-}
+  music = inject(Music);
+  theme = inject(Theme);
+  i18n = inject(I18n);
+  prefs = inject(Prefs);
+  shell = inject(Shell);
+  private toast = inject(Toast);
 
+  closeLink(event: Event, menu: HTMLElement) {
+    if ((event.target as Element).closest('a')) menu.hidePopover();
+  }
+
+  toggleLive() {
+    const on = !this.prefs.live.get();
+    this.prefs.live.set(on);
+    if (!on) this.toast.info('live.off', undefined, 2500);
+  }
+}
